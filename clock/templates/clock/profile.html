@@ -1,0 +1,39 @@
+{% extends "clock/base.html" %}
+{% block title %}My profile{% endblock %}
+
+{% block style %}
+ body{max-width:520px;margin:0 auto}
+ label{display:block;color:var(--mut);font-size:12px;margin:14px 0 4px}
+ input[type=text],input[type=file]{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);
+   background:#0d151d;color:var(--ink);font-size:16px}
+ button{width:100%;margin-top:18px;padding:14px;border:none;border-radius:11px;
+   background:var(--acc);color:#fff;font-size:16px;font-weight:700}
+ .av{width:80px;height:80px;border-radius:50%;object-fit:cover;background:#2a3a49;
+   display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700;color:var(--mut)}
+{% endblock %}
+
+{% block content %}
+ <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+   <b>My profile</b><a href="{% url 'clock' %}" style="font-size:13px">‹ back</a>
+ </div>
+
+ {% if sent %}<div class="msg ok">Saved — this is how you'll appear on your check-in page.</div>{% endif %}
+ {% if err %}<div class="msg err">{{ err }}</div>{% endif %}
+
+ <div class="card">
+   <div style="display:flex;gap:14px;align-items:center">
+     {% if prof.photo %}<img class="av" src="{{ prof.photo.url }}" alt="">
+     {% else %}<div class="av">{{ prof.punch_name|slice:":1"|upper }}</div>{% endif %}
+     <div><b>{{ prof.punch_name }}</b><div class="note" style="margin-top:2px">{{ prof.designation|default:"" }}</div></div>
+   </div>
+   <form method="post" action="{% url 'profile' %}" enctype="multipart/form-data">
+     {% csrf_token %}
+     <label>Nickname (what you'd like to be called)</label>
+     <input type="text" name="nickname" value="{{ prof.nickname }}" placeholder="{{ prof.name }}" maxlength="60">
+     <label>Photo (optional, under 4 MB)</label>
+     <input type="file" name="photo" accept="image/*">
+     <button type="submit">Save</button>
+   </form>
+   <div class="note" style="margin-top:12px">Your head office set your name; a nickname or photo here just changes how <b>you</b> see yourself on the check-in page.</div>
+ </div>
+{% endblock %}

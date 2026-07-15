@@ -1,0 +1,36 @@
+{% extends "clock/staff_base.html" %}
+{% block title %}Monthly Report{% endblock %}
+
+{% block content %}
+ <h1>Monthly Report</h1>
+
+ <div class="toolbar">
+   {% include "clock/_month_nav.html" %}
+   <a class="btn teal sm" href="{% url 'export' %}?y={{ year }}&m={{ month }}">⬇ Export all branches (Excel)</a>
+ </div>
+
+ <div class="panel">
+   <div class="hd"><span class="t">{{ month_name }} {{ year }} · {{ month_days }} days · duty {{ duty }}h/day, breaks excluded</span></div>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th>Emp code</th><th>Worker</th><th>Branch</th><th>Present days</th><th>Worked hrs</th><th>Overtime</th><th>Undertime</th><th>Issues</th></tr></thead>
+       <tbody>
+       {% for r in rows %}
+         <tr><td>{{ r.code }}</td>
+             <td><a href="{% url 'worker_month' r.worker_id %}?y={{ year }}&m={{ month }}">{{ r.worker }}</a></td>
+             <td>{{ r.branch }}</td><td>{{ r.days }} / {{ month_days }}</td>
+             <td>{{ r.total }}</td>
+             <td class="ot">{{ r.overtime }}</td><td class="sh">{{ r.under }}</td>
+             <td>{% if r.flagged_days %}<span class="flag">⚠ {{ r.flagged_days }}</span>{% endif %}
+                 {% if r.missed %} <span class="miss">no-OUT {{ r.missed }}</span>{% endif %}
+                 {% if not r.flagged_days and not r.missed %}<span class="mut">—</span>{% endif %}</td></tr>
+       {% empty %}<tr><td colspan="8" class="mut">No punches this month.</td></tr>{% endfor %}
+       </tbody>
+     </table>
+   </div>
+ </div>
+
+ <p class="mut" style="font-size:12px;max-width:640px">Present days = days with any recorded work. Columns like Leaves, Holidays,
+   Weekly-offs, Late days and Shift hours (as in Smart Hajir) need a holiday calendar, leave records and shift schedules —
+   not built yet. The Excel export gives per-day detail and salary-ready number columns.</p>
+{% endblock %}

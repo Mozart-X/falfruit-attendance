@@ -1,0 +1,297 @@
+{% extends "clock/base.html" %}
+{% block title %}Attendance{% endblock %}
+
+{% block style %}
+ body{max-width:520px;margin:0 auto}
+ .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+ .who{font-weight:600}.who small{color:var(--mut);font-weight:400}
+ .lo{all:unset;color:var(--mut);font-size:13px;cursor:pointer}
+ .dist{font-size:38px;font-weight:700;letter-spacing:-1px}
+ .verdict{display:flex;gap:9px;align-items:center;margin-top:6px;font-size:14px;font-weight:600}
+ .dot{width:11px;height:11px;border-radius:50%;background:#555}
+ .row{display:flex;justify-content:space-between;font-size:13px;color:var(--mut);padding:6px 0}
+ .btns{display:flex;gap:10px}
+ .btns button{flex:1;padding:16px;border:none;border-radius:12px;font-size:16px;font-weight:700;color:#06121b}
+ .in{background:var(--ok)}.out{background:var(--warn)}
+ .cal{background:var(--acc);color:#fff;font-size:14px;padding:11px}
+ .btns button:disabled{opacity:.4}
+ .status{font-size:15px;font-weight:700;margin-top:2px}
+ .worked{font-size:26px;font-weight:700}
+ @keyframes pop{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.12)}100%{transform:scale(1);opacity:1}}
+ .pop{animation:pop .5s ease;transform-origin:left center;display:inline-block}
+ @keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+ .searching{animation:blink 1.1s ease-in-out infinite}
+{% endblock %}
+
+{% block content %}
+ <div class="top">
+   <a href="{% url 'profile' %}" style="display:flex;gap:10px;align-items:center;color:inherit">
+     {% if photo %}<img src="{{ photo.url }}" alt="" style="width:38px;height:38px;border-radius:50%;object-fit:cover">
+     {% else %}<span style="width:38px;height:38px;border-radius:50%;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:700">{{ punch_name|slice:":1"|upper }}</span>{% endif %}
+     <span class="who">Welcome, {{ punch_name }} <small>· {{ branch.name|default:"no branch set" }}</small></span>
+   </a>
+   <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}
+     <button type="submit" class="lo">sign out</button>
+   </form>
+ </div>
+
+ {% if request.user.is_staff %}
+ <div class="note" style="margin-bottom:12px">You're signed in as head office —
+   <a href="{% url 'dashboard' %}">go to the dashboard</a>. (Admins don't check in; make a staff account to clock in.)</div>
+ {% endif %}
+
+ {# ---- live distance / verdict ---- #}
+ <div class="card">
+   <div class="row"><span>Distance to branch</span><span id="acc" class="searching">locating…</span></div>
+   <div class="dist searching" id="dist">—</div>
+   <div class="verdict"><span class="dot searching" id="dot"></span><span id="verdict" class="searching">Getting your location…</span></div>
+ </div>
+
+ {# ---- unrecognized-device warning (hidden unless new/pending) ---- #}
+ <div class="card" id="devMsg" style="display:none;border:2px solid var(--bad);background:rgba(255,107,107,.10)">
+   <b style="color:var(--bad);font-size:17px">⚠ Unrecognized device</b>
+   <div class="note" id="devNote" style="margin-top:8px;color:var(--ink)">This is not your registered phone, so <b>you can't check in from it</b>.
+     If this is your own new phone, send a registration request — head office must approve it, and it will then become your <b>only</b> device.</div>
+   <div class="btns" style="margin-top:12px"><button id="devReqBtn" style="background:var(--bad);color:#fff">⚠ Request head office to register this phone</button></div>
+ </div>
+
+ {# ---- the one button ---- #}
+ <div class="card">
+   <div class="btns">
+     <button class="in"  id="inBtn"  disabled>Check In</button>
+     <button class="out" id="outBtn" disabled>Check Out</button>
+   </div>
+   <div class="status" id="status"></div>
+   <div class="btns" style="margin-top:10px"><button class="cal" id="locBtn" style="display:none">Allow location</button></div>
+   {% if request.user.is_staff and branch %}
+   <div class="btns" style="margin-top:10px"><button class="cal" id="calBtn">Set “{{ branch.name }}” to my current spot</button></div>
+   <div class="note" id="calNote">Admin: stand at the branch and tap to calibrate its centre.</div>
+   {% endif %}
+ </div>
+
+ {# ---- hours so far (ticks live while checked in) ---- #}
+ <div class="card">
+   <div class="row"><span>Worked today</span><span></span></div>
+   <div class="worked" id="worked"></div>
+   <div class="note" style="margin-top:10px">Couldn't check in or out — dead phone, no signal, forgot?
+     <a href="{% url 'request_attendance' %}" style="color:var(--acc);font-weight:600">Request attendance ›</a></div>
+ </div>
+
+ {# ---- install-as-app offer (Android: real prompt; iPhone: how-to) ---- #}
+ <div class="card" id="installCard" style="display:none">
+   <b>Get the app on your home screen</b>
+   <div class="note" id="installNote">One tap from your home screen, opens full-screen like a real app.</div>
+   <div class="btns" style="margin-top:10px"><button class="cal" id="installBtn">Install on home screen</button></div>
+ </div>
+
+<script>
+/* All decisions that matter (geofence verdict, punch order) are made by the
+   server — this script only displays state and sends coordinates. */
+const CSRF="{{ csrf_token }}";
+const RADIUS={{ branch.radius_m|default:80 }};
+const BLAT={{ branch.lat|default:"null" }}, BLON={{ branch.lon|default:"null" }};
+const COOLDOWN={{ cooldown }};
+let cur=null, isOpen={{ is_open|yesno:"true,false" }}, workedMin={{ worked_min }}, busy=false, coolLeft=0, inside=false, deviceOk=true;
+const $=id=>document.getElementById(id);
+
+/* one-device binding: a random id kept on THIS device only */
+function deviceId(){
+ let d=localStorage.getItem("ff_device");
+ if(!d){ d=(self.crypto&&crypto.randomUUID)?crypto.randomUUID():(Date.now()+"-"+Math.random().toString(16).slice(2)); localStorage.setItem("ff_device",d); }
+ return d;
+}
+const DEVICE=deviceId();
+
+/* buttons are usable ONLY inside the fence AND on an approved device */
+function refreshButtons(){
+ const ok = inside && deviceOk && !busy && coolLeft<=0;
+ $("inBtn").disabled=!ok; $("outBtn").disabled=!ok;
+}
+
+/* on load, ask the server if this device is registered — NO request is sent */
+function showDevState(status){
+ deviceOk = status==="ok";
+ if(deviceOk){ $("devMsg").style.display="none"; refreshButtons(); return; }
+ $("devMsg").style.display="block";
+ if(status==="pending"){
+   $("devNote").textContent="Your request to register this phone was sent. You can check in once head office approves it.";
+   $("devReqBtn").style.display="none";
+ }
+ refreshButtons();
+}
+fetch("{% url 'device_check' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":CSRF},body:JSON.stringify({device:DEVICE})})
+ .then(r=>r.json()).then(j=>showDevState(j.status)).catch(()=>{});
+
+/* the scary button: only THIS explicit tap sends a registration request */
+document.addEventListener("DOMContentLoaded",()=>{
+ const b=$("devReqBtn"); if(!b) return;
+ b.onclick=async()=>{
+  if(!confirm("Send a request to head office to register THIS phone as your device? Do this only on your own new phone.")) return;
+  b.disabled=true; b.textContent="Sending…";
+  try{
+   const r=await fetch("{% url 'device_request' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":CSRF},body:JSON.stringify({device:DEVICE})});
+   const j=await r.json();
+   if(j.status==="ok"){ showDevState("ok"); }
+   else { showDevState("pending"); }
+  }catch(e){ b.disabled=false; b.textContent="⚠ Request head office to register this phone"; alert("Couldn't send — check your connection and try again."); }
+ };
+});
+
+/* after a successful punch, gray both buttons and count down so a
+   mistaken second tap can't do anything */
+function startCooldown(sec){
+ /* quiet cooldown: buttons just stay grayed, no ticking numbers */
+ coolLeft=sec||COOLDOWN; refreshButtons();
+ const t=setInterval(()=>{
+  coolLeft--;
+  if(coolLeft<=0){clearInterval(t);refreshButtons();}
+ },1000);
+}
+function searching(on){
+ ["acc","dist","dot","verdict"].forEach(i=>{
+  const el=$(i); if(el) el.classList[on?"add":"remove"]("searching");
+ });
+}
+
+function fmtMin(m){m=Math.round(m);return Math.floor(m/60)+"h "+(m%60)+"m";}
+function renderWorked(){$("worked").textContent=fmtMin(workedMin);}
+renderWorked();
+setInterval(()=>{if(isOpen){workedMin++;renderWorked();}},60000);
+
+function hav(a,b,c,d){const R=6371000,r=x=>x*Math.PI/180;
+ const dLa=r(c-a),dLo=r(d-b);const x=Math.sin(dLa/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(dLo/2)**2;
+ return 2*R*Math.asin(Math.sqrt(x));}
+
+function paint(){
+ if(!cur){return;}
+ $("acc").textContent="± "+Math.round(cur.acc)+" m";
+ if(BLAT===null){
+  inside=false;
+  $("dist").textContent="—";$("verdict").textContent="Branch not calibrated — contact head office";
+  refreshButtons();return;
+ }
+ const d=hav(cur.lat,cur.lon,BLAT,BLON);
+ inside=d<=RADIUS;
+ $("dist").textContent=Math.round(d)+" m";
+ $("dist").style.color=inside?"var(--ok)":"var(--bad)";
+ $("dot").style.background=inside?"var(--ok)":"var(--bad)";
+ $("verdict").textContent=inside?"Inside branch area":"Too far from branch — move closer";
+ refreshButtons();
+}
+function setButtons(){ $("inBtn").style.display=isOpen?"none":"block"; $("outBtn").style.display=isOpen?"block":"none"; }
+setButtons();
+
+async function punch(kind){
+ if(busy || coolLeft>0 || !inside || !deviceOk) return;   // fence + approved device only
+ busy=true; refreshButtons();
+ /* little reward moment: ~5s of "Checking in…" dots, then the result pops in */
+ const REVEAL=5000, started=Date.now();
+ const base=(kind==="IN"?"Checking in":"Checking out");
+ let n=1;
+ $("status").classList.remove("pop");
+ $("status").style.color="var(--mut)";
+ $("status").textContent=base+"…";
+ const anim=setInterval(()=>{$("status").textContent=base+"…".repeat(1+(n++%3));},450);
+ try{
+  const body={kind, lat:cur?cur.lat:null, lon:cur?cur.lon:null, device:DEVICE};
+  const r=await fetch("{% url 'punch' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":CSRF},body:JSON.stringify(body)});
+  const j=await r.json();
+  if(!j.ok){                                       // rejected (409/429) — say so right away
+   clearInterval(anim);
+   if(j.is_open!==undefined){isOpen=j.is_open;setButtons();}
+   if(j.worked_min!==undefined){workedMin=j.worked_min;renderWorked();}
+   $("status").textContent=j.error||"Error — try again.";
+   $("status").style.color="var(--warn)";
+   busy=false; refreshButtons();
+   return;
+  }
+  await new Promise(res=>setTimeout(res, Math.max(0, REVEAL-(Date.now()-started))));
+  clearInterval(anim);
+  isOpen=j.is_open; setButtons();
+  workedMin=j.worked_min; renderWorked();
+  /* short + plain — a punch that got this far is always inside the fence */
+  $("status").textContent="✓ "+(j.kind==="IN"?"Checked in ":"Checked out ")+j.at;
+  $("status").style.color="var(--ok)";
+  $("status").classList.add("pop");
+  busy=false;
+  startCooldown(Math.max(3, COOLDOWN-5));          // 5s already spent revealing
+ }catch(e){
+  clearInterval(anim);
+  $("status").textContent="No connection — not saved. Try again.";
+  $("status").style.color="var(--bad)";
+  busy=false; refreshButtons();
+ }
+}
+$("inBtn").onclick=()=>punch("IN");
+$("outBtn").onclick=()=>punch("OUT");
+
+const cal=$("calBtn");
+if(cal){cal.onclick=async()=>{
+ if(!cur){alert("No GPS yet");return;}
+ const r=await fetch("{% url 'calibrate' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":CSRF},body:JSON.stringify({lat:cur.lat,lon:cur.lon})});
+ const j=await r.json(); if(j.ok){$("calNote").textContent="Calibrated. Reload to apply the new centre.";}
+};}
+
+/* ---- location: handle every phone, old and new ----
+   - normal case: watchPosition asks permission and streams the position
+   - old iPhones / some Androids only show the permission popup after a
+     finger tap -> the "Allow location" button calls getCurrentPosition
+   - plain http (no HTTPS): browsers NEVER allow location -> say so
+   Punching always stays possible; without location it's just marked ⚠. */
+function gotFix(p){cur={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy};$("locBtn").style.display="none";searching(false);paint();}
+function locProblem(msg){
+ searching(false);
+ inside=false;                       // no trusted fix = no punching
+ $("verdict").textContent=msg;
+ $("locBtn").style.display="block";
+ refreshButtons();
+}
+function startWatch(){
+ navigator.geolocation.watchPosition(gotFix,
+  e=>{locProblem(e.code===1
+      ? "Location is blocked — tap Allow location"
+      : "Searching for location… tap Allow location to retry");},
+  {enableHighAccuracy:true,maximumAge:0,timeout:15000});
+}
+if(!("geolocation" in navigator)){
+ searching(false);
+ $("verdict").textContent="This phone has no location — you can't check in here. Use another phone, or head office can add your time.";
+}else if(window.isSecureContext===false){
+ searching(false);
+ $("verdict").textContent="This link can't use location — open the app's HTTPS link (ask head office). Check-in is disabled here.";
+}else{
+ $("locBtn").onclick=()=>{        // the tap old phones need before they ask
+  searching(true);
+  $("verdict").textContent="Asking for location…";
+  navigator.geolocation.getCurrentPosition(
+   p=>{gotFix(p);startWatch();},
+   e=>{locProblem(e.code===1
+       ? "Still blocked. In your phone: allow Location for this browser and this site, then tap again."
+       : "No signal yet — step near a window or outside, then tap again.");},
+   {enableHighAccuracy:true,timeout:20000,maximumAge:0});
+ };
+ startWatch();
+}
+
+/* ---- install as an app (home screen) ---- */
+if("serviceWorker" in navigator && window.isSecureContext){
+ navigator.serviceWorker.register("/sw.js").catch(()=>{});
+}
+let installEvt=null;
+const standalone=matchMedia("(display-mode: standalone)").matches || navigator.standalone===true;
+window.addEventListener("beforeinstallprompt",e=>{   // Android/Chrome
+ e.preventDefault(); installEvt=e;
+ if(!standalone) $("installCard").style.display="block";
+});
+if(!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent)){  // iPhone: no prompt API
+ $("installNote").textContent="iPhone: tap the Share button in Safari, then “Add to Home Screen”.";
+ $("installBtn").style.display="none";
+ $("installCard").style.display="block";
+}
+$("installBtn").onclick=async()=>{
+ if(!installEvt) return;
+ installEvt.prompt(); await installEvt.userChoice;
+ installEvt=null; $("installCard").style.display="none";
+};
+</script>
+{% endblock %}

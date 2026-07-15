@@ -1,0 +1,6 @@
+{% comment %} ‹ prev / Month YYYY / next › — include on any month-scoped page {% endcomment %}
+<div class="mnav">
+  <a class="btn gray sm" href="?y={{ prev_y }}&m={{ prev_m }}">‹ prev</a>
+  <b>{{ month_name }} {{ year }}</b>
+  <a class="btn gray sm" href="?y={{ next_y }}&m={{ next_m }}">next ›</a>
+</div>

@@ -1,0 +1,6 @@
+Django>=6.0
+whitenoise>=6.8
+waitress>=3.0
+nepali-datetime>=1.0.8
+openpyxl>=3.1
+

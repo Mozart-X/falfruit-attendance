@@ -1,0 +1,64 @@
+{% extends "clock/staff_base.html" %}
+{% block title %}Edit {{ date_bs }}{% endblock %}
+
+{% block style %}
+ .pairs{max-width:560px}
+ .pair{display:flex;gap:12px;align-items:flex-end;padding:10px 0;border-bottom:1px solid var(--line)}
+ .pair label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mut)}
+ .pair input{font-size:14px}
+ .arrow{align-self:center;color:var(--mut);font-size:18px;padding-bottom:4px}
+ .rowbtn{all:unset;cursor:pointer;color:var(--bad);font-weight:700;font-size:18px;padding-bottom:6px}
+{% endblock %}
+
+{% block content %}
+ <h1>Edit day <span style="font-size:14px;color:var(--mut)">· {{ display_name }} · {{ date_bs }}</span></h1>
+
+ <div class="toolbar">
+   <a class="btn gray sm" href="{% url 'worker_month' worker.id %}?y={{ by }}&m={{ bm }}">‹ back to {{ display_name }}</a>
+ </div>
+
+ {% if is_future %}<div class="msg err">This day is in the future — you can't record attendance for it.</div>{% endif %}
+
+ <div class="panel">
+   <div class="hd"><span class="t">Work sessions for {{ date_bs }}</span></div>
+   <div class="bd">
+     <form method="post" action="{% url 'worker_day_save' worker.id %}">
+       {% csrf_token %}
+       <input type="hidden" name="date_y" value="{{ by }}">
+       <input type="hidden" name="date_m" value="{{ bm }}">
+       <input type="hidden" name="date_d" value="{{ bd }}">
+       <div class="pairs" id="pairs">
+         {% for p in pairs %}
+         <div class="pair">
+           <label>Check in <input type="time" name="time_in" value="{{ p.in }}"></label>
+           <span class="arrow">→</span>
+           <label>Check out <input type="time" name="time_out" value="{{ p.out }}"></label>
+           <button type="button" class="rowbtn" onclick="this.closest('.pair').remove()">✕</button>
+         </div>
+         {% endfor %}
+       </div>
+       <div style="margin-top:14px;display:flex;gap:10px">
+         <button type="button" class="btn gray sm" onclick="addPair()">+ Add a session</button>
+         <button type="submit" class="btn teal">Save day</button>
+       </div>
+     </form>
+     <p class="mut" style="font-size:12px;margin:14px 0 0;line-height:1.6">
+       Each row is one work session — a check-in and its check-out. Add as many as you need for the day.
+       <b>Leave the check-out blank</b> if it's missing (forgot, or a technical problem) — the hours just count up to the last check-out.
+       <b>Saving replaces the whole day</b> with what's shown here.</p>
+   </div>
+ </div>
+
+ <script>
+  function pairHTML(){
+    return '<div class="pair">'
+      + '<label>Check in <input type="time" name="time_in"></label>'
+      + '<span class="arrow">&rarr;</span>'
+      + '<label>Check out <input type="time" name="time_out"></label>'
+      + '<button type="button" class="rowbtn" onclick="this.closest(\'.pair\').remove()">&#10005;</button>'
+      + '</div>';
+  }
+  function addPair(){ document.getElementById("pairs").insertAdjacentHTML("beforeend", pairHTML()); }
+  if(!document.querySelector("#pairs .pair")){ addPair(); }   // empty day: start with one session
+ </script>
+{% endblock %}

@@ -1,0 +1,104 @@
+{% extends "clock/staff_base.html" %}
+{% block title %}{{ worker.username }}{% endblock %}
+
+{% block style %}
+ .blocks div{color:var(--mut);font-size:12.5px;line-height:1.5}
+ tfoot td{border-top:2px solid var(--teal);font-weight:700;background:#f7fafb}
+ .totrow2 td{font-weight:400;color:var(--mut);font-size:12px;background:#f7fafb;border:none}
+ .fixform{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end}
+ .fixform label{display:flex;flex-direction:column;gap:5px;color:var(--mut);font-size:12px}
+ .editday{margin-left:8px;font-size:11px}
+ /* collapsible panels */
+ details.panel>summary{cursor:pointer;list-style:none}
+ details.panel>summary::-webkit-details-marker{display:none}
+ details.panel>summary::after{content:"▸";margin-left:auto}
+ details.panel[open]>summary::after{content:"▾"}
+{% endblock %}
+
+{% block content %}
+ <h1>{{ display_name }}{% if branch %} <span style="font-size:14px;color:var(--mut)">· {{ branch.name }}</span>{% endif %}</h1>
+
+ {% if request.GET.ok %}<div class="msg ok">{{ request.GET.ok }}</div>{% endif %}
+ {% if request.GET.err %}<div class="msg err">{{ request.GET.err }}</div>{% endif %}
+
+ <div class="toolbar">
+   {% include "clock/_month_nav.html" %}
+   <a class="btn teal sm" href="{% url 'export' %}?y={{ year }}&m={{ month }}&worker={{ worker.id }}">⬇ Export {{ worker.username }} (Excel)</a>
+   {% if branch %}<a class="btn gray sm" href="{% url 'branch_detail' branch.id %}?y={{ year }}&m={{ month }}">{{ branch.name }} staff</a>{% endif %}
+ </div>
+
+ <div class="panel">
+   <div class="hd"><span class="t">{{ month_name }} {{ year }} · duty {{ duty }}h/worked day</span></div>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th>Date</th><th>Branch</th><th>Check in → out</th><th>Hours</th><th>Over / Short</th><th></th></tr></thead>
+       <tbody>
+       {% for r in rows %}
+         <tr><td>{{ r.date_bs }}</td><td>{{ r.branch }}</td>
+             <td class="blocks">{% for b in r.blocks %}<div>{{ b }}</div>{% endfor %}</td>
+             <td>{{ r.total }}</td>
+             <td class="{{ r.diff_cls }}">{{ r.diff }}</td>
+             <td>{% if r.flagged %}<span class="flag">⚠</span>{% endif %}
+                 {% if r.missed_out %}<span class="miss">no OUT</span>{% elif r.open %}<span class="open">on duty</span>{% endif %}
+                 <a class="editday" href="{% url 'worker_day' worker.id %}?y={{ r.by }}&m={{ r.bm }}&d={{ r.bd }}">edit</a></td></tr>
+       {% empty %}<tr><td colspan="6" class="mut">No attendance in {{ month_name }} {{ year }}.</td></tr>{% endfor %}
+       </tbody>
+       {% if rows %}
+       <tfoot>
+       <tr><td colspan="3">Month total — {{ t_days }} day{{ t_days|pluralize }}</td>
+           <td>{{ t_total }}</td>
+           <td colspan="2"><span class="ot">OT {{ t_ot }}</span> · <span class="sh">Under {{ t_under }}</span></td></tr>
+       <tr class="totrow2"><td colspan="6">{{ t_under_days }} underworked day{{ t_under_days|pluralize }} ·
+           {{ t_flagged }} flagged day{{ t_flagged|pluralize }} · {{ t_missed }} missing checkout{{ t_missed|pluralize }}</td></tr>
+       </tfoot>
+       {% endif %}
+     </table>
+   </div>
+ </div>
+
+ <details class="panel">
+   <summary class="hd"><span class="t">Add or edit a specific day</span></summary>
+   <div class="bd">
+     <div class="fixform">
+       <label>Pick a day {% include "clock/_bsdate.html" with name="pick" %}</label>
+       <button class="btn teal" type="button" onclick="openDay()">Open day editor</button>
+     </div>
+     <p class="mut" style="font-size:12px;margin:12px 0 0;line-height:1.6">Or click <b>edit</b> on any day above.
+       The day editor lets you add, change, or delete every check-in/out — even several in one day — like a spreadsheet.</p>
+   </div>
+ </details>
+
+ {% if prof %}
+ <details class="panel">
+   <summary class="hd"><span class="t">Employee details (PIS) &amp; password</span></summary>
+   <div class="bd">
+     <form class="fixform" method="post" action="{% url 'worker_edit' worker.id %}">
+       {% csrf_token %}
+       <label>Full name <input name="full_name" value="{{ prof.full_name }}" placeholder="{{ worker.username }}"></label>
+       <label>Emp code <input name="emp_code" value="{{ prof.emp_code }}"></label>
+       <label>Designation <input name="designation" value="{{ prof.designation }}"></label>
+       <label>Phone <input name="phone" value="{{ prof.phone }}"></label>
+       <label>Join date {% include "clock/_bsdate.html" with name="join" optional=1 y=join_parts.0 m=join_parts.1 d=join_parts.2 %}</label>
+       <button class="btn teal" type="submit">Save details</button>
+     </form>
+     <form class="fixform" method="post" action="{% url 'worker_reset_password' worker.id %}"
+           style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px"
+           onsubmit="return confirm('Set a new password for {{ worker.username }}? They must use the new one to sign in.')">
+       {% csrf_token %}
+       <label>Reset password <input name="password" type="text" autocomplete="off" placeholder="new password (min 6)" required></label>
+       <button class="btn gray" type="submit">Reset password</button>
+     </form>
+     <p class="mut" style="font-size:12px;margin:12px 0 0">Login username is <b>{{ worker.username }}</b> (unchanged). Tell the worker their new password; there's no email reset.</p>
+   </div>
+ </details>
+ {% endif %}
+
+ {% include "clock/_bsdate_js.html" %}
+ <script>
+  function openDay(){
+    var b=document.querySelector('.bsdate[data-name="pick"]');
+    location.href="{% url 'worker_day' worker.id %}?y="+b.querySelector(".bs-y").value
+      +"&m="+b.querySelector(".bs-m").value+"&d="+b.querySelector(".bs-d").value;
+  }
+ </script>
+{% endblock %}

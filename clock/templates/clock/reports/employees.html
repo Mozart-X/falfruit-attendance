@@ -1,0 +1,76 @@
+{% extends "clock/staff_base.html" %}
+{% block title %}Employees{% endblock %}
+
+{% block style %}
+ img.av-sm{width:30px;height:30px;border-radius:50%;object-fit:cover}
+{% endblock %}
+
+{% block content %}
+ <h1>Employees <span style="font-size:14px;color:var(--mut)">· all branches</span></h1>
+
+ {% if request.GET.ok %}<div class="msg ok">{{ request.GET.ok }}</div>{% endif %}
+ {% if request.GET.err %}<div class="msg err">{{ request.GET.err }}</div>{% endif %}
+
+ <div class="toolbar">
+   <a class="btn teal sm" href="{% url 'create_staff' %}">+ Create staff</a>
+ </div>
+
+ <div class="panel">
+   <div class="hd"><span class="t">Employee list · {{ rows|length }}</span></div>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th></th><th>Emp code</th><th>Name</th><th>Branch</th><th>Designation</th><th>Phone</th><th>Joined</th><th></th></tr></thead>
+       <tbody>
+       {% for r in rows %}
+         <tr>
+           <td>{% if r.photo %}<img class="av-sm" src="{{ r.photo.url }}" alt="">{% else %}<span class="av-sm">{{ r.initials }}</span>{% endif %}</td>
+           <td>{{ r.code }}</td>
+           <td><a href="{% url 'worker_month' r.uid %}"><b>{{ r.name }}</b></a></td>
+           <td>{{ r.branch }}</td>
+           <td>{{ r.designation }}</td>
+           <td>{{ r.phone }}</td>
+           <td>{{ r.join }}</td>
+           <td style="display:flex;gap:6px">
+             <a class="btn gray sm" href="{% url 'worker_month' r.uid %}">Open</a>
+             <form method="post" action="{% url 'staff_dormant' r.uid %}" style="margin:0"
+                   onsubmit="return confirm('Move {{ r.name }} to dormant? They stop signing in and drop off active lists, but all history stays and you can bring them back anytime.')">
+               {% csrf_token %}<button class="btn gray sm" type="submit">Move to dormant</button>
+             </form>
+           </td>
+         </tr>
+       {% empty %}
+         <tr><td colspan="8" class="mut">No employees yet — <a href="{% url 'create_staff' %}">create the first one</a>.</td></tr>
+       {% endfor %}
+       </tbody>
+     </table>
+   </div>
+ </div>
+
+ {% if dormant %}
+ <details class="panel">
+   <summary class="hd" style="cursor:pointer;list-style:none">Dormant staff · {{ dormant|length }} <span class="mut" style="font-weight:400">(on leave / left — history kept, not counted)</span></summary>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th></th><th>Emp code</th><th>Name</th><th>Branch</th><th>Designation</th><th></th></tr></thead>
+       <tbody>
+       {% for r in dormant %}
+         <tr>
+           <td>{% if r.photo %}<img class="av-sm" src="{{ r.photo.url }}" alt="">{% else %}<span class="av-sm">{{ r.initials }}</span>{% endif %}</td>
+           <td>{{ r.code }}</td>
+           <td><a href="{% url 'worker_month' r.uid %}">{{ r.name }}</a></td>
+           <td>{{ r.branch }}</td>
+           <td>{{ r.designation }}</td>
+           <td style="display:flex;gap:6px">
+             <a class="btn gray sm" href="{% url 'worker_month' r.uid %}">History</a>
+             <form method="post" action="{% url 'staff_activate' r.uid %}" style="margin:0">
+               {% csrf_token %}<button class="btn teal sm" type="submit">Bring back</button>
+             </form>
+           </td>
+         </tr>
+       {% endfor %}
+       </tbody>
+     </table>
+   </div>
+ </details>
+ {% endif %}
+{% endblock %}

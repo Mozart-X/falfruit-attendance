@@ -1,0 +1,25 @@
+{% extends "clock/staff_base.html" %}
+{% block title %}Daily Report{% endblock %}
+
+{% block content %}
+ <h1>Daily Report</h1>
+
+ <div class="panel">
+   <div class="hd"><span class="t">Attendance by day · duty {{ duty }}h, breaks not counted</span></div>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th>Date</th><th>Branch</th><th>Worker</th><th>Hours</th><th>Over / Short</th><th></th></tr></thead>
+       <tbody>
+       {% for r in rows %}
+         <tr><td>{{ r.date_bs }}</td><td>{{ r.branch }}</td>
+             <td><a href="{% url 'worker_month' r.worker_id %}?y={{ r.y }}&m={{ r.m }}">{{ r.worker }}</a></td>
+             <td>{{ r.total }}</td>
+             <td class="{{ r.diff_cls }}">{{ r.diff }}</td>
+             <td>{% if r.flagged %}<span class="flag">⚠</span>{% endif %}
+                 {% if r.missed_out %}<span class="miss">no OUT</span>{% elif r.open %}<span class="open">on duty</span>{% endif %}</td></tr>
+       {% empty %}<tr><td colspan="6" class="mut">No punches yet.</td></tr>{% endfor %}
+       </tbody>
+     </table>
+   </div>
+ </div>
+{% endblock %}

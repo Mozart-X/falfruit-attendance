@@ -1,0 +1,29 @@
+{% extends "clock/base.html" %}
+{% block title %}Sign in{% endblock %}
+
+{% block style %}
+ body{display:flex;min-height:100vh;align-items:center;justify-content:center}
+ .card{width:100%;max-width:360px;padding:26px}
+ label{display:block;color:var(--mut);font-size:12px;margin:12px 0 4px}
+ input{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);
+       background:#0d151d;color:var(--ink);font-size:16px}
+ button{width:100%;margin-top:18px;padding:14px;border:none;border-radius:11px;
+        background:var(--acc);color:#fff;font-size:16px;font-weight:600}
+ .err{background:rgba(255,107,107,.12);color:#ff8f8f;padding:10px;border-radius:8px;
+      font-size:13px;margin-top:12px}
+ h1{font-size:20px}
+{% endblock %}
+
+{% block content %}
+ {# autocomplete attributes = the browser offers to save the password #}
+ <form class="card" method="post" autocomplete="on">
+  {% csrf_token %}
+  <h1>Branch Attendance</h1><div class="sub">Sign in once — your device will remember you.</div>
+  {% if form.errors %}<div class="err">Wrong username or password.</div>{% endif %}
+  <label>Username</label>
+  <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus>
+  <label>Password</label>
+  <input name="password" type="password" autocomplete="current-password" required>
+  <button type="submit">Sign in</button>
+ </form>
+{% endblock %}

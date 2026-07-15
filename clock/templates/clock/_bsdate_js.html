@@ -1,0 +1,50 @@
+{% comment %}Powers every .bsdate on the page. Include once, after the forms.{% endcomment %}
+<script>
+window.BS_DAYS = {{ BS_DAYS_JSON|safe }};
+window.BS_MONTHS = {{ BS_MONTHS_JSON|safe }};
+window.BS_TODAY = {{ BS_TODAY_JSON|safe }};
+(function(){
+ const YMIN = {{ BS_YMIN }}, YMAX = {{ BS_YMAX }};
+ function daysIn(y, m){ const r = BS_DAYS[y]; return r ? r[m-1] : 32; }
+ function fill(sel, from, to, val, labels, blank){
+   sel.innerHTML = "";
+   if(blank){ const o=document.createElement("option"); o.value=""; o.textContent="—"; sel.appendChild(o); }
+   for(let i=from;i<=to;i++){
+     const o=document.createElement("option");
+     o.value=i; o.textContent=labels?labels[i-1]:i;
+     if(String(i)===String(val)) o.selected=true;
+     sel.appendChild(o);
+   }
+ }
+ window.initBs = function(box){
+   const y=box.querySelector(".bs-y"), m=box.querySelector(".bs-m"), d=box.querySelector(".bs-d");
+   const optional = box.dataset.optional==="1";
+   const has = box.dataset.y!==undefined && box.dataset.y!=="";
+   const dy = has?+box.dataset.y:(optional?"":BS_TODAY[0]);
+   const dm = has?+box.dataset.m:(optional?"":BS_TODAY[1]);
+   const dd = has?+box.dataset.d:(optional?"":BS_TODAY[2]);
+   fill(y,YMIN,YMAX,dy,null,optional);
+   fill(m,1,12,dm,BS_MONTHS,optional);
+   if(optional && !dy){ fill(d,1,1,"",null,true); }          // blank, no date
+   else { fill(d,1,daysIn(+y.value,+m.value), dd, null, optional); }
+   // on user change of year/month, keep the chosen day if it still exists
+   function onChange(){
+     if(optional && !y.value){ fill(d,1,1,"",null,true); return; }
+     const cur=+d.value||dd||1, max=daysIn(+y.value,+m.value);
+     fill(d,1,max, Math.min(cur,max), null, optional);
+   }
+   y.onchange=onChange; m.onchange=onChange;
+ };
+ window.setBsDate = function(name,y,m,d){
+   const box=document.querySelector('.bsdate[data-name="'+name+'"]');
+   if(!box) return;
+   box.dataset.y=y; box.dataset.m=m; box.dataset.d=d;
+   initBs(box);
+ };
+ document.querySelectorAll(".bsdate").forEach(initBs);
+})();
+</script>
+<style>
+ .bsdate{display:inline-flex;gap:6px}
+ .bsdate select{padding:9px 8px;border:1px solid #cfd6dd;border-radius:4px;font-size:13px;background:#fff}
+</style>

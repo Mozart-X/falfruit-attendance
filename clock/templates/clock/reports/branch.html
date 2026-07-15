@@ -1,0 +1,39 @@
+{% extends "clock/staff_base.html" %}
+{% block title %}{{ branch.name }}{% endblock %}
+
+{% block style %}
+ .duty{color:var(--ok);font-weight:600}.done{color:var(--mut)}.abs{color:var(--bad)}
+{% endblock %}
+
+{% block content %}
+ <h1>{{ branch.name }} <span style="font-size:14px;color:var(--mut)">· staff</span></h1>
+
+ <div class="toolbar">
+   {% include "clock/_month_nav.html" %}
+   <a class="btn teal sm" href="{% url 'export' %}?y={{ year }}&m={{ month }}&branch={{ branch.id }}">⬇ Export this branch (Excel)</a>
+   <a class="btn gray sm" href="{% url 'branches' %}">All branches</a>
+ </div>
+
+ <div class="panel">
+   <div class="hd"><span class="t">Staff · {{ month_name }} {{ year }}</span></div>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th>Worker</th><th>Now</th><th>Today</th><th>Days</th><th>Hours</th><th>Overtime</th><th>Undertime</th><th>Issues</th></tr></thead>
+       <tbody>
+       {% for r in rows %}
+         <tr><td><a href="{% url 'worker_month' r.user.id %}?y={{ year }}&m={{ month }}">{{ r.name }}</a></td>
+             <td>{% if r.status == "on duty" %}<span class="pill duty">On duty</span>{% elif r.status == "done" %}<span class="pill done">Done</span>{% else %}<span class="pill abs">Absent</span>{% endif %}</td>
+             <td>{{ r.today }}</td><td>{{ r.days }}</td>
+             <td>{{ r.total }}</td>
+             <td class="ot">{{ r.overtime }}</td><td class="sh">{{ r.under }}</td>
+             <td>{% if r.flagged_days %}<span class="flag">⚠ {{ r.flagged_days }}</span>{% endif %}
+                 {% if r.missed %} <span class="miss">no-OUT {{ r.missed }}</span>{% endif %}
+                 {% if not r.flagged_days and not r.missed %}<span class="mut">—</span>{% endif %}</td></tr>
+       {% empty %}<tr><td colspan="8" class="mut">No staff here yet — add them from the <a href="{% url 'employees' %}">Employees</a> page.</td></tr>{% endfor %}
+       </tbody>
+     </table>
+   </div>
+ </div>
+
+ <p class="mut" style="font-size:12px">Click a name to view or edit their attendance. To add staff, rename this branch, or change its GPS fence, use <a href="{% url 'employees' %}">Employees</a> and <a href="{% url 'branches' %}">Branches</a>.</p>
+{% endblock %}

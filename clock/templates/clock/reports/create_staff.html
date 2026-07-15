@@ -1,0 +1,39 @@
+{% extends "clock/staff_base.html" %}
+{% block title %}Create staff{% endblock %}
+
+{% block style %}
+ .cform{max-width:460px}
+ .cform label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px}
+ .cform input,.cform select{width:100%}
+{% endblock %}
+
+{% block content %}
+ <h1>Create staff</h1>
+ {% if err %}<div class="msg err">{{ err }}</div>{% endif %}
+
+ <div class="panel">
+   <div class="hd"><span class="t">New employee</span></div>
+   <div class="bd">
+     <form class="cform" method="post" action="{% url 'create_staff' %}">
+       {% csrf_token %}
+       <label>Branch</label>
+       <select name="branch">
+         <option value="">— no branch yet —</option>
+         {% for b in branches %}<option value="{{ b.id }}" {% if vals.branch == b.id|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
+       </select>
+       <label>Login username (letters/numbers)</label>
+       <input name="username" value="{{ vals.username }}" autocapitalize="none" autocomplete="off" required>
+       <label>Password (min 6)</label>
+       <input name="password" required>
+       <label>Full name</label>
+       <input name="full_name" value="{{ vals.full_name }}">
+       <label>Designation</label>
+       <input name="designation" value="{{ vals.designation }}">
+       <label>Phone</label>
+       <input name="phone" value="{{ vals.phone }}">
+       <button type="submit" class="btn teal" style="margin-top:16px">Create staff</button>
+     </form>
+     <p class="mut" style="font-size:12px;margin:12px 0 0">They sign in on their phone with this username + password and can check in immediately. Edit details or reset the password anytime from their page.</p>
+   </div>
+ </div>
+{% endblock %}

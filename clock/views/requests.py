@@ -1,0 +1,126 @@
+"""Attendance requests: a worker asks head office to record a day they
+couldn't punch (dead phone, no signal, forgot). Head office approves —
+which writes real punches — or rejects. Nothing is auto-trusted.
+"""
+from datetime import datetime
+
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.http import urlencode
+from django.views.decorators.http import require_POST
+
+from .. import nepdate
+from ..models import AttendanceRequest, WorkerProfile
+from ._common import staff_required, post_bs_date
+from .manage import apply_manual_day
+
+
+def _t(s):
+    s = (s or "").strip()
+    if not s:
+        return None
+    try:
+        return datetime.strptime(s, "%H:%M").time()
+    except ValueError:
+        return None
+
+
+def _mine(user):
+    rows = []
+    for r in user.requests.all()[:10]:
+        rows.append({"date": nepdate.bs_str(r.date), "status": r.get_status_display(),
+                     "st": r.status, "in": r.time_in, "out": r.time_out, "reason": r.reason})
+    return rows
+
+
+@login_required
+def request_attendance(request):
+    """Worker-facing form to file a request; also lists the worker's own."""
+    prof = getattr(request.user, "profile", None)
+    if request.method == "POST":
+        ctx = {"mine": _mine(request.user)}
+        d = post_bs_date(request)
+        if d is None:
+            ctx["err"] = "Pick a valid date."; return render(request, "clock/request.html", ctx)
+        if d > timezone.localdate():
+            ctx["err"] = "That's a future date."; return render(request, "clock/request.html", ctx)
+        t_in, t_out = _t(request.POST.get("time_in")), _t(request.POST.get("time_out"))
+        if not t_in and not t_out:
+            ctx["err"] = "Enter a check-in time, check-out time, or both."
+            return render(request, "clock/request.html", ctx)
+        AttendanceRequest.objects.create(
+            user=request.user, branch=prof.branch if prof else None, date=d,
+            time_in=t_in, time_out=t_out,
+            reason=(request.POST.get("reason") or "").strip()[:200])
+        return redirect(f"{reverse('request_attendance')}?{urlencode({'ok': 1})}")
+    return render(request, "clock/request.html", {
+        "mine": _mine(request.user), "sent": request.GET.get("ok")})
+
+
+@staff_required
+def requests_list(request):
+    """Head-office queue: pending first, then recent decisions."""
+    def row(r):
+        return {"r": r, "name": r.user.profile.name if hasattr(r.user, "profile") else r.user.username,
+                "date": nepdate.bs_str(r.date),
+                "branch": r.branch.name if r.branch else "—",
+                "in": r.time_in, "out": r.time_out}
+    qs = AttendanceRequest.objects.select_related("user__profile", "branch")
+    pending = [row(r) for r in qs.filter(status="P")]
+    recent = [row(r) for r in qs.exclude(status="P")[:25]]
+    devices = [{"uid": p.user_id, "name": p.name,
+                "branch": p.branch.name if p.branch else "—", "when": p.pending_device_at}
+               for p in WorkerProfile.objects.exclude(pending_device_id="")
+                                             .select_related("user", "branch")]
+    return render(request, "clock/reports/requests.html",
+                  {"pending": pending, "recent": recent, "devices": devices})
+
+
+@staff_required
+@require_POST
+def device_approve(request, uid):
+    prof = get_object_or_404(WorkerProfile, user_id=uid)
+    if prof.pending_device_id:
+        prof.device_id = prof.pending_device_id      # new phone becomes primary
+        prof.pending_device_id = ""
+        prof.pending_device_at = None
+        prof.save()
+    return redirect(f"{reverse('requests_list')}?{urlencode({'ok': f'{prof.name}: new device approved — it is now their only device.'})}")
+
+
+@staff_required
+@require_POST
+def device_reject(request, uid):
+    prof = get_object_or_404(WorkerProfile, user_id=uid)
+    prof.pending_device_id = ""
+    prof.pending_device_at = None
+    prof.save()
+    return redirect(f"{reverse('requests_list')}?{urlencode({'ok': 'Device request rejected — their old device stays.'})}")
+
+
+@staff_required
+@require_POST
+def request_approve(request, rid):
+    r = get_object_or_404(AttendanceRequest, pk=rid, status="P")
+    ok, msg = apply_manual_day(
+        r.user, r.date,
+        r.time_in.strftime("%H:%M") if r.time_in else "",
+        r.time_out.strftime("%H:%M") if r.time_out else "")
+    key = "ok"
+    if ok:
+        r.status = "A"; r.decided_by = request.user; r.decided_at = timezone.now(); r.save()
+        msg = f"Approved — {msg}"
+    else:
+        key = "err"
+        msg = f"Could not approve: {msg} Fix on the worker's sheet instead."
+    return redirect(f"{reverse('requests_list')}?{urlencode({key: msg})}")
+
+
+@staff_required
+@require_POST
+def request_reject(request, rid):
+    r = get_object_or_404(AttendanceRequest, pk=rid, status="P")
+    r.status = "R"; r.decided_by = request.user; r.decided_at = timezone.now(); r.save()
+    return redirect(f"{reverse('requests_list')}?{urlencode({'ok': 'Request rejected.'})}")

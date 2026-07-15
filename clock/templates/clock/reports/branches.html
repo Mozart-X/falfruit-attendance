@@ -1,0 +1,69 @@
+{% extends "clock/staff_base.html" %}
+{% block title %}Branches{% endblock %}
+
+{% block style %}
+ details.edit summary{cursor:pointer;list-style:none;color:var(--teal);font-size:12px}
+ details.edit summary::-webkit-details-marker{display:none}
+ .editrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+ .editrow input{font-size:13px}
+ .addform{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+{% endblock %}
+
+{% block content %}
+ <h1>Branches</h1>
+
+ {% if request.GET.ok %}<div class="msg ok">{{ request.GET.ok }}</div>{% endif %}
+ {% if request.GET.err %}<div class="msg err">{{ request.GET.err }}</div>{% endif %}
+
+ <div class="panel">
+   <div class="hd"><span class="t">All branches</span></div>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th>Branch</th><th>Staff</th><th>On duty now</th><th>Location</th><th></th></tr></thead>
+       <tbody>
+       {% for r in rows %}
+         <tr>
+           <td><a href="{% url 'branch_detail' r.b.id %}"><b>{{ r.b.name }}</b></a>
+             <details class="edit">
+               <summary>edit / delete</summary>
+               <form class="editrow" method="post" action="{% url 'branch_edit' r.b.id %}">
+                 {% csrf_token %}
+                 <input name="name" value="{{ r.b.name }}" placeholder="name" style="width:130px">
+                 <input name="lat" value="{{ r.b.lat|default:'' }}" placeholder="latitude" style="width:110px">
+                 <input name="lon" value="{{ r.b.lon|default:'' }}" placeholder="longitude" style="width:110px">
+                 <input name="radius_m" type="number" min="20" value="{{ r.b.radius_m }}" style="width:80px" title="fence radius (m)">
+                 <button class="btn teal sm" type="submit">Save</button>
+               </form>
+               <form method="post" action="{% url 'branch_delete' r.b.id %}" style="margin-top:6px"
+                     onsubmit="return confirm('Delete {{ r.b.name }}? Only works if it has no staff or attendance records.')">
+                 {% csrf_token %}<button class="btn red sm" type="submit">Delete branch</button>
+               </form>
+             </details>
+           </td>
+           <td>{{ r.staff }}</td>
+           <td><span class="pill duty">{{ r.on_duty }} on duty</span></td>
+           <td>{% if r.b.calibrated %}<span class="mut">set</span>{% else %}<span class="flag">⚠ not set</span>{% endif %}</td>
+           <td><a class="btn gray sm" href="{% url 'branch_detail' r.b.id %}">Open</a></td>
+         </tr>
+       {% empty %}
+         <tr><td colspan="5" class="mut">No branches yet — add your first below.</td></tr>
+       {% endfor %}
+       </tbody>
+     </table>
+   </div>
+ </div>
+
+ <div class="panel">
+   <div class="hd"><span class="t">Add a branch</span></div>
+   <div class="bd">
+     <form class="addform" method="post" action="{% url 'branch_create' %}">
+       {% csrf_token %}
+       <input name="name" placeholder="Branch name" required>
+       <input name="radius_m" type="number" min="20" value="80" style="width:110px" title="fence radius (m)">
+       <button class="btn teal" type="submit">Create branch</button>
+     </form>
+     <p class="mut" style="font-size:12px;margin:10px 0 0">Set the GPS location after creating: expand <b>edit</b> and type lat/lon, or
+       sign in as a staff account on-site and tap "set to my current spot" on the check-in page.</p>
+   </div>
+ </div>
+{% endblock %}

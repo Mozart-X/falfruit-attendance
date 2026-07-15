@@ -1,0 +1,55 @@
+{% extends "clock/base.html" %}
+{% block title %}Request attendance{% endblock %}
+
+{% block style %}
+ body{max-width:520px;margin:0 auto}
+ label{display:block;color:var(--mut);font-size:12px;margin:12px 0 4px}
+ input,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);
+   background:#0d151d;color:var(--ink);font-size:16px;color-scheme:dark}
+ button{width:100%;margin-top:16px;padding:14px;border:none;border-radius:11px;
+   background:var(--acc);color:#fff;font-size:16px;font-weight:700}
+ .st{font-size:12px;font-weight:700;padding:2px 8px;border-radius:20px}
+ .P{background:rgba(255,176,32,.15);color:var(--warn)}
+ .A{background:rgba(55,214,122,.15);color:var(--ok)}
+ .R{background:rgba(255,107,107,.15);color:var(--bad)}
+{% endblock %}
+
+{% block content %}
+ <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+   <b>Request attendance</b><a href="{% url 'clock' %}" style="font-size:13px">‹ back</a>
+ </div>
+
+ {% if sent %}<div class="msg ok">Sent to head office. You'll see it below once approved.</div>{% endif %}
+ {% if err %}<div class="msg err">{{ err }}</div>{% endif %}
+
+ <div class="card">
+   <div class="note" style="margin-top:0">Couldn't check in or out on time? Ask head office to record it.
+     They review and approve — it's not automatic.</div>
+   <form method="post" action="{% url 'request_attendance' %}">
+     {% csrf_token %}
+     <label>Which day?</label>
+     {% include "clock/_bsdate.html" with name="date" %}
+     <label>Check-in time (leave blank if not needed)</label>
+     <input type="time" name="time_in">
+     <label>Check-out time (leave blank if not needed)</label>
+     <input type="time" name="time_out">
+     <label>Reason (optional)</label>
+     <textarea name="reason" rows="2" placeholder="e.g. phone battery died at the branch"></textarea>
+     <button type="submit">Send request</button>
+   </form>
+ </div>
+
+ {% if mine %}
+ <div class="card">
+   <div class="row" style="margin-bottom:6px"><b>Your recent requests</b></div>
+   {% for m in mine %}
+   <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px">
+     <span>{{ m.date }} · {{ m.in|default:"—" }}→{{ m.out|default:"—" }}</span>
+     <span class="st {{ m.st }}">{{ m.status }}</span>
+   </div>
+   {% endfor %}
+ </div>
+ {% endif %}
+
+ {% include "clock/_bsdate_js.html" %}
+{% endblock %}

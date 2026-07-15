@@ -1,0 +1,39 @@
+{% comment %}
+Shared skeleton + the whole colour theme. Every page extends this.
+Blocks: title, style (page-specific CSS), content.
+{% endcomment %}{% load static %}<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Attendance{% endblock %}</title>
+<link rel="manifest" href="{% url 'manifest' %}">
+<meta name="theme-color" content="#0f1720">
+<link rel="apple-touch-icon" href="{% static 'clock/icon-192.png' %}">
+<meta name="mobile-web-app-capable" content="yes">
+<style>
+ :root{--bg:#0f1720;--card:#182430;--line:#2a3a49;--ink:#eef4f8;--mut:#8aa0b2;
+       --ok:#37d67a;--bad:#ff6b6b;--warn:#ffb020;--acc:#3aa0ff}
+ *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+ body{margin:0;font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;
+      background:var(--bg);color:var(--ink);padding:16px}
+ a{color:var(--acc);text-decoration:none}
+ h1{font-size:19px;margin:0 0 4px}
+ .sub{color:var(--mut);font-size:13px;margin-bottom:14px}
+ .nav{display:flex;gap:14px;align-items:center;margin-bottom:14px;font-size:14px}
+ .card{background:var(--card);border:1px solid var(--line);border-radius:14px;
+       padding:16px;margin-bottom:14px}
+ .note{color:var(--mut);font-size:12px;margin-top:8px;line-height:1.5}
+ table{width:100%;border-collapse:collapse;font-size:13px}
+ th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+ th{color:var(--mut);font-weight:600}
+ .flag{color:var(--bad)}.ot{color:var(--ok)}.sh{color:var(--warn)}
+ .open{color:var(--acc);font-size:11px}
+ .miss{color:var(--bad);font-size:11px;font-weight:700}
+ .msg{padding:10px 14px;border-radius:10px;font-size:13px;margin-bottom:12px}
+ .msg.ok{background:rgba(55,214,122,.12);color:var(--ok)}
+ .msg.err{background:rgba(255,107,107,.12);color:var(--bad)}
+ {% block style %}{% endblock %}
+</style>
+</head><body>
+{% block content %}{% endblock %}
+</body></html>

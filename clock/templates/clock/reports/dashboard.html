@@ -1,0 +1,52 @@
+{% extends "clock/staff_base.html" %}
+{% block title %}Dashboard{% endblock %}
+
+{% block style %}
+ .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-bottom:22px}
+ .tile{border-radius:5px;padding:18px 18px;color:#fff;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+ .tile .v{font-size:34px;font-weight:700;line-height:1}
+ .tile .l{font-size:12.5px;text-transform:uppercase;letter-spacing:.04em;opacity:.92;margin-top:8px}
+ .tile.teal{background:var(--teal)}.tile.blue{background:var(--blue)}
+ .tile.green{background:var(--ok)}.tile.red{background:var(--bad)}.tile.dark{background:var(--dark)}
+{% endblock %}
+
+{% block content %}
+ <h1>Dashboard <span style="font-size:14px;color:var(--mut)">· {{ today_bs }}</span></h1>
+
+ {% if n_pending %}
+ <div class="msg err" style="display:flex;justify-content:space-between;align-items:center">
+   <span>{{ n_pending }} attendance request{{ n_pending|pluralize }} waiting for your approval.</span>
+   <a class="btn teal sm" href="{% url 'requests_list' %}">Review</a>
+ </div>
+ {% endif %}
+
+ <div class="tiles">
+   {% for t in tiles %}
+   <div class="tile {{ t.cls }}"><div class="v">{{ t.value }}</div><div class="l">{{ t.label }}</div></div>
+   {% endfor %}
+ </div>
+
+ <div class="panel">
+   <div class="hd"><span class="t">Today's staff status</span></div>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th></th><th>Staff</th><th>Branch</th><th>Status</th><th>Hours today</th></tr></thead>
+       <tbody>
+       {% for r in rows %}
+         <tr>
+           <td><span class="av-sm">{{ r.initials }}</span></td>
+           <td>{{ r.name }}</td>
+           <td>{{ r.branch }}</td>
+           <td>{% if r.status == "on duty" %}<span class="pill duty">On duty</span>
+               {% elif r.status == "done" %}<span class="pill done">Checked out</span>
+               {% else %}<span class="pill abs">Not marked</span>{% endif %}</td>
+           <td>{{ r.hours }}</td>
+         </tr>
+       {% empty %}
+         <tr><td colspan="5" class="mut">No active staff yet — add them under Branches &amp; Staff.</td></tr>
+       {% endfor %}
+       </tbody>
+     </table>
+   </div>
+ </div>
+{% endblock %}

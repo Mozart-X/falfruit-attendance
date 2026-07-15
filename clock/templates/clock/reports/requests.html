@@ -1,0 +1,68 @@
+{% extends "clock/staff_base.html" %}
+{% block title %}Requests{% endblock %}
+
+{% block content %}
+ <h1>Attendance Requests</h1>
+
+ {% if request.GET.ok %}<div class="msg ok">{{ request.GET.ok }}</div>{% endif %}
+ {% if request.GET.err %}<div class="msg err">{{ request.GET.err }}</div>{% endif %}
+
+ {% if devices %}
+ <div class="panel">
+   <div class="hd"><span class="t">New device approvals — {{ devices|length }}</span></div>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th>Worker</th><th>Branch</th><th>Requested</th><th>Action</th></tr></thead>
+       <tbody>
+       {% for x in devices %}
+         <tr><td>{{ x.name }}</td><td>{{ x.branch }}</td><td class="mut">{{ x.when|date:"j M, g:i A" }}</td>
+             <td style="display:flex;gap:6px">
+               <form method="post" action="{% url 'device_approve' x.uid %}" style="margin:0"
+                     onsubmit="return confirm('Make this the only device for {{ x.name }}? Their old device will stop working.')">{% csrf_token %}<button class="btn teal sm" type="submit">Approve device</button></form>
+               <form method="post" action="{% url 'device_reject' x.uid %}" style="margin:0">{% csrf_token %}<button class="btn red sm" type="submit">Reject</button></form>
+             </td></tr>
+       {% endfor %}
+       </tbody>
+     </table>
+   </div>
+ </div>
+ {% endif %}
+
+ <div class="panel">
+   <div class="hd"><span class="t">Pending — {{ pending|length }}</span></div>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th>Worker</th><th>Branch</th><th>Date</th><th>In → Out</th><th>Reason</th><th>Action</th></tr></thead>
+       <tbody>
+       {% for x in pending %}
+         <tr>
+           <td>{{ x.name }}</td><td>{{ x.branch }}</td><td>{{ x.date }}</td>
+           <td>{{ x.in|default:"—" }} → {{ x.out|default:"—" }}</td>
+           <td class="mut">{{ x.r.reason|default:"—" }}</td>
+           <td style="display:flex;gap:6px">
+             <form method="post" action="{% url 'request_approve' x.r.id %}" style="margin:0">{% csrf_token %}<button class="btn teal sm" type="submit">Approve</button></form>
+             <form method="post" action="{% url 'request_reject' x.r.id %}" style="margin:0" onsubmit="return confirm('Reject this request?')">{% csrf_token %}<button class="btn red sm" type="submit">Reject</button></form>
+           </td>
+         </tr>
+       {% empty %}<tr><td colspan="6" class="mut">No pending requests. 🎉</td></tr>{% endfor %}
+       </tbody>
+     </table>
+   </div>
+ </div>
+
+ <div class="panel">
+   <div class="hd"><span class="t">Recent decisions</span></div>
+   <div class="bd scroll">
+     <table>
+       <thead><tr><th>Worker</th><th>Branch</th><th>Date</th><th>In → Out</th><th>Status</th></tr></thead>
+       <tbody>
+       {% for x in recent %}
+         <tr><td>{{ x.name }}</td><td>{{ x.branch }}</td><td>{{ x.date }}</td>
+             <td>{{ x.in|default:"—" }} → {{ x.out|default:"—" }}</td>
+             <td>{% if x.r.status == "A" %}<span class="pill duty">Approved</span>{% else %}<span class="pill abs">Rejected</span>{% endif %}</td></tr>
+       {% empty %}<tr><td colspan="5" class="mut">Nothing yet.</td></tr>{% endfor %}
+       </tbody>
+     </table>
+   </div>
+ </div>
+{% endblock %}

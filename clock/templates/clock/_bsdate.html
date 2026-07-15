@@ -1,0 +1,13 @@
+{% comment %}
+Bikram Sambat date picker — three selects (year / month / day), no deps.
+Usage: {% include 'clock/_bsdate.html' with name='date' %}
+Optional: y=2081 m=3 d=15 to prefill; optional=1 to allow blank (no date).
+Include clock/_bsdate_js.html once per page.
+{% endcomment %}
+<span class="bsdate" data-name="{{ name }}"
+      {% if y %}data-y="{{ y }}" data-m="{{ m }}" data-d="{{ d }}"{% endif %}
+      {% if optional %}data-optional="1"{% endif %}>
+  <select name="{{ name }}_y" class="bs-y"></select>
+  <select name="{{ name }}_m" class="bs-m"></select>
+  <select name="{{ name }}_d" class="bs-d"></select>
+</span>
