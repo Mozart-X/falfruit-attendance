@@ -5,6 +5,7 @@ which writes real punches — or rejects. Nothing is auto-trusted.
 from datetime import datetime
 
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -50,6 +51,23 @@ def request_attendance(request):
         if not t_in and not t_out:
             ctx["err"] = "Enter a check-in time, check-out time, or both."
             return render(request, "clock/request.html", ctx)
+
+        # Check it against the same rules approval will use, so the worker is
+        # told now instead of head office hitting a dead end days later.
+        ok, why = apply_manual_day(
+            request.user, d,
+            t_in.strftime("%H:%M") if t_in else "",
+            t_out.strftime("%H:%M") if t_out else "",
+            commit=False)
+        if not ok:
+            ctx["err"] = why
+            return render(request, "clock/request.html", ctx)
+
+        if AttendanceRequest.objects.filter(user=request.user, date=d, status="P").exists():
+            ctx["err"] = ("You already have a request waiting for that day. "
+                          "Head office will review it.")
+            return render(request, "clock/request.html", ctx)
+
         AttendanceRequest.objects.create(
             user=request.user, branch=prof.branch if prof else None, date=d,
             time_in=t_in, time_out=t_out,
@@ -103,19 +121,26 @@ def device_reject(request, uid):
 @staff_required
 @require_POST
 def request_approve(request, rid):
+    """Approving writes the punches and marks the request, or neither."""
     r = get_object_or_404(AttendanceRequest, pk=rid, status="P")
-    ok, msg = apply_manual_day(
-        r.user, r.date,
-        r.time_in.strftime("%H:%M") if r.time_in else "",
-        r.time_out.strftime("%H:%M") if r.time_out else "")
-    key = "ok"
+    name = r.user.profile.name if hasattr(r.user, "profile") else r.user.username
+    with transaction.atomic():
+        ok, msg = apply_manual_day(
+            r.user, r.date,
+            r.time_in.strftime("%H:%M") if r.time_in else "",
+            r.time_out.strftime("%H:%M") if r.time_out else "")
+        if ok:
+            r.status = "A"
+            r.decided_by = request.user
+            r.decided_at = timezone.now()
+            r.save(update_fields=["status", "decided_by", "decided_at"])
     if ok:
-        r.status = "A"; r.decided_by = request.user; r.decided_at = timezone.now(); r.save()
-        msg = f"Approved — {msg}"
-    else:
-        key = "err"
-        msg = f"Could not approve: {msg} Fix on the worker's sheet instead."
-    return redirect(f"{reverse('requests_list')}?{urlencode({key: msg})}")
+        return redirect(f"{reverse('requests_list')}?{urlencode({'ok': f'Approved — {msg}'})}")
+    # The day changed after the request was filed (the worker punched, or head
+    # office already wrote it in). Say what to do, and where.
+    return redirect(f"/clock/worker/{r.user_id}/?{urlencode({
+        'err': f"Couldn't approve {name}'s request for {nepdate.bs_str(r.date)}: {msg} "
+               f"The request is still waiting — edit the day here, then approve or reject it."})}")
 
 
 @staff_required

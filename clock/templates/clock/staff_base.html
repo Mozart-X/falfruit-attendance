@@ -1,15 +1,15 @@
 {% comment %}
 Head-office dashboard shell — dark sidebar + top bar + light content,
-styled after the SmartHaajir admin look. Worker-facing pages use the
-separate mobile base.html; this is staff-only.
+Worker-facing pages use the separate mobile base.html; this is staff-only.
+Branding (name, logo, accent) comes from Site settings in Django admin.
 Blocks: title, style, content.  Active nav uses the resolved url name.
 {% endcomment %}{% load static %}<!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Attendance{% endblock %} · Fal Fruit</title>
+<title>{% block title %}Attendance{% endblock %} · {{ site.company_name }}</title>
 <style>
- :root{--side:#2b323b;--side2:#242a31;--sink:#c3ccd6;--teal:#17a2b8;--teal2:#138496;
+ :root{--side:#2b323b;--side2:#242a31;--sink:#c3ccd6;--teal:{{ site.accent }};--teal2:#138496;
        --bg:#eef1f4;--panel:#fff;--ink:#2c3138;--mut:#7b8794;--line:#e3e7ec;
        --ok:#22a06b;--bad:#e5484d;--warn:#d9822b;--blue:#3598dc;--purple:#8e44ad;--dark:#2d353c}
  *{box-sizing:border-box}
@@ -33,6 +33,8 @@ Blocks: title, style, content.  Active nav uses the resolved url name.
  .prof{padding:20px 16px;text-align:center;border-bottom:1px solid var(--side2)}
  .prof .av{width:64px;height:64px;border-radius:50%;background:var(--teal);color:#fff;
            display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700;margin:0 auto 10px}
+ .prof .logo{max-width:150px;max-height:56px;width:auto;height:auto;margin:0 auto 10px;display:block}
+ .brand .bl{max-height:26px;max-width:150px;width:auto;height:auto}
  .prof .co{font-weight:600;font-size:13px;line-height:1.35}
  .prof .me{color:#8a95a1;font-size:12px;margin-top:3px}
  .navlbl{color:#6b7580;font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:16px 18px 6px}
@@ -68,6 +70,7 @@ Blocks: title, style, content.  Active nav uses the resolved url name.
  .ot{color:var(--ok);font-weight:600}.sh{color:var(--warn);font-weight:600}
  .flag{color:var(--bad);font-weight:600}.miss{color:var(--bad);font-weight:700;font-size:11px}
  .open{color:var(--blue);font-size:11px}.mut{color:var(--mut)}
+ .moved{color:var(--purple);font-size:11px;font-weight:700;cursor:help}
  .btn{display:inline-block;padding:8px 14px;border-radius:4px;font-size:13px;font-weight:600;border:none;cursor:pointer}
  .btn.teal{background:var(--teal);color:#fff}.btn.teal:hover{background:var(--teal2)}
  .btn.sm{padding:5px 10px;font-size:12px}
@@ -93,8 +96,9 @@ Blocks: title, style, content.  Active nav uses the resolved url name.
 <div class="wrap">
  <aside class="side" id="side">
    <div class="prof">
-     <div class="av">{{ request.user.username|slice:":2"|upper }}</div>
-     <div class="co">Fal Fruit Nepal</div>
+     {% if site.admin_logo %}<img class="logo" src="{{ site.admin_logo.url }}" alt="">
+     {% else %}<div class="av">{{ site.initials }}</div>{% endif %}
+     <div class="co">{{ site.company_name }}</div>
      <div class="me">{{ request.user.username }} · head office</div>
    </div>
    <div class="navlbl">Navigation</div>
@@ -114,7 +118,7 @@ Blocks: title, style, content.  Active nav uses the resolved url name.
    <div class="top">
      <div style="display:flex;align-items:center;gap:12px">
        <button class="burger" onclick="document.getElementById('side').classList.toggle('open')">☰</button>
-       <span class="brand"><span class="sq"></span> Fal Fruit Attendance</span>
+       <span class="brand">{% if site.admin_logo %}<img class="bl" src="{{ site.admin_logo.url }}" alt="">{% else %}<span class="sq"></span>{% endif %} {{ site.company_name }}</span>
      </div>
      <div class="who">
        <span>{{ request.user.username }}</span>

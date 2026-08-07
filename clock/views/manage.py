@@ -27,11 +27,16 @@ def _wback(uid, d=None, **msg):
     return redirect(f"/clock/worker/{uid}/?{urlencode(msg)}")
 
 
-def apply_manual_day(worker, d, in_s, out_s):
-    """Validate + create IN/OUT punches for one day. Returns (ok, message).
-    Shared by the admin fix-form and attendance-request approval."""
+def apply_manual_day(worker, d, in_s, out_s, commit=True):
+    """Validate, and optionally write, IN/OUT punches for one day.
+
+    Returns (ok, message). ONE rule set, used by three callers: the admin
+    fix-form, attendance-request approval, and the worker's request form
+    (with commit=False). Validating in only one of those is how a worker
+    used to file a request that approval could never accept.
+    """
     if d > timezone.localdate():
-        return False, "Can't add attendance for a future day."
+        return False, "That day is in the future."
 
     def at(hhmm):
         return timezone.make_aware(datetime.combine(d, datetime.strptime(hhmm, "%H:%M").time()))
@@ -42,27 +47,35 @@ def apply_manual_day(worker, d, in_s, out_s):
     except ValueError:
         return False, "Times must look like 14:30."
     if not t_in and not t_out:
-        return False, "Enter an In time, an Out time, or both."
+        return False, "Enter a check-in time, a check-out time, or both."
     if t_in and t_out and t_out <= t_in:
-        return False, "Out must be after In."
+        return False, "Check-out must be later than check-in."
 
     day = list(worker.punches.filter(at__date=d).order_by("at"))
     is_open = bool(day) and day[-1].kind == "IN"
     if t_in and is_open:
-        return False, "That day is already checked in — fill only the Out time to close it."
+        open_at = timezone.localtime(day[-1].at).strftime("%I:%M %p").lstrip("0")
+        return False, (f"That day already has a check-in at {open_at} with no check-out. "
+                       "Enter only a check-out time to close it.")
     if t_out and not t_in:
         if not is_open:
-            return False, "That day has no open check-in — enter both In and Out."
+            return False, ("That day has no check-in on record, so a check-out on its own "
+                           "can't be saved. Enter both a check-in and a check-out time.")
         if t_out <= day[-1].at:
-            return False, "Out must be after the existing check-in."
+            open_at = timezone.localtime(day[-1].at).strftime("%I:%M %p").lstrip("0")
+            return False, f"Check-out must be later than the existing check-in at {open_at}."
+
+    what = "Check-in + check-out" if (t_in and t_out) else ("Check-in" if t_in else "Check-out")
+    if not commit:
+        return True, f"{what} can be recorded for {nepdate.bs_str(d)}."
 
     prof = getattr(worker, "profile", None)
     branch = prof.branch if prof else None
-    if t_in:
-        Punch.objects.create(user=worker, branch=branch, kind="IN", at=t_in, flagged=False)
-    if t_out:
-        Punch.objects.create(user=worker, branch=branch, kind="OUT", at=t_out, flagged=False)
-    what = "In + Out" if (t_in and t_out) else ("In" if t_in else "Out")
+    with transaction.atomic():
+        if t_in:
+            Punch.objects.create(user=worker, branch=branch, kind="IN", at=t_in, flagged=False)
+        if t_out:
+            Punch.objects.create(user=worker, branch=branch, kind="OUT", at=t_out, flagged=False)
     return True, f"{what} saved for {nepdate.bs_str(d)}."
 
 
@@ -156,7 +169,10 @@ def worker_day_save(request, uid):
 def worker_edit(request, uid):
     """Edit an employee's PIS details."""
     worker = get_object_or_404(User, pk=uid)
-    prof = worker.profile
+    # a User without a profile (e.g. one made by createsuperuser) used to 500 here
+    prof = getattr(worker, "profile", None)
+    if prof is None:
+        prof = WorkerProfile.objects.create(user=worker)
     prof.full_name = (request.POST.get("full_name") or "").strip()
     prof.emp_code = (request.POST.get("emp_code") or "").strip()
     prof.designation = (request.POST.get("designation") or "").strip()
@@ -230,6 +246,11 @@ def branch_delete(request, bid):
         return _bback(err=f"Can't delete {branch.name} — it has attendance records.")
     if branch.workerprofile_set.filter(user__is_active=True).exists():
         return _bback(err=f"Move or remove {branch.name}'s staff first.")
+    # branch staff granted this as an extra branch would silently lose the grant
+    if branch.visiting_staff.filter(user__is_active=True).exists():
+        n = branch.visiting_staff.filter(user__is_active=True).count()
+        return _bback(err=f"{n} staff member{'s' if n != 1 else ''} can also check in at "
+                          f"{branch.name}. Remove it from their extra branches first.")
     name = branch.name
     branch.delete()
     return _bback(ok=f"Branch {name} deleted.")
@@ -237,28 +258,37 @@ def branch_delete(request, bid):
 
 @staff_required
 def create_staff(request):
-    """Create-menu: add a worker to any branch (branch chosen in the form)."""
+    """Create-menu: add a worker, choosing staff type and home branch."""
     branches = Branch.objects.order_by("name")
+    base = {"branches": branches, "staff_types": WorkerProfile.STAFF_TYPE}
     if request.method == "POST":
         username = (request.POST.get("username") or "").strip()
         password = request.POST.get("password") or ""
-        ctx = {"branches": branches, "vals": request.POST}
-        if not username.isalnum():
-            ctx["err"] = "Username: letters and numbers only."
+        ctx = {**base, "vals": request.POST}
+        # ASCII only: isalnum() alone accepts other scripts' digits, which then
+        # can't be typed reliably on a worker's phone keyboard
+        if not (username.isascii() and username.isalnum()):
+            ctx["err"] = "Username: English letters and numbers only."
         elif len(password) < 6:
             ctx["err"] = "Password must be at least 6 characters."
         elif User.objects.filter(username__iexact=username).exists():
             ctx["err"] = f"'{username}' is already taken."
         if "err" in ctx:
             return render(request, "clock/reports/create_staff.html", ctx)
-        u = User.objects.create_user(username=username, password=password)
-        WorkerProfile.objects.create(
-            user=u, branch=Branch.objects.filter(pk=request.POST.get("branch")).first(),
-            full_name=(request.POST.get("full_name") or "").strip(),
-            designation=(request.POST.get("designation") or "").strip(),
-            phone=(request.POST.get("phone") or "").strip())
+
+        staff_type = request.POST.get("staff_type")
+        if staff_type not in dict(WorkerProfile.STAFF_TYPE):
+            staff_type = WorkerProfile.REGULAR
+        with transaction.atomic():
+            u = User.objects.create_user(username=username, password=password)
+            WorkerProfile.objects.create(
+                user=u, branch=Branch.objects.filter(pk=request.POST.get("branch")).first(),
+                staff_type=staff_type,
+                full_name=(request.POST.get("full_name") or "").strip(),
+                designation=(request.POST.get("designation") or "").strip(),
+                phone=(request.POST.get("phone") or "").strip())
         return redirect(f"/clock/worker/{u.id}/?{urlencode({'ok': f'{username} created — they can sign in now.'})}")
-    return render(request, "clock/reports/create_staff.html", {"branches": branches})
+    return render(request, "clock/reports/create_staff.html", base)
 
 
 @staff_required
@@ -270,7 +300,7 @@ def staff_dormant(request, uid):
     if worker.is_staff:
         return redirect(f"/clock/employees/?{urlencode({'err': 'Head-office accounts stay.'})}")
     worker.is_active = False
-    worker.save()
+    worker.save(update_fields=["is_active"])
     return redirect(f"/clock/employees/?{urlencode({'ok': f'{worker.username} moved to dormant — history kept.'})}")
 
 
@@ -279,6 +309,9 @@ def staff_dormant(request, uid):
 def staff_activate(request, uid):
     """Bring a dormant worker back to active."""
     worker = get_object_or_404(User, pk=uid)
+    if worker.is_staff:
+        # mirrors staff_dormant: head-office accounts are managed in Django admin
+        return redirect(f"/clock/employees/?{urlencode({'err': 'Head-office accounts are managed in Django admin.'})}")
     worker.is_active = True
-    worker.save()
+    worker.save(update_fields=["is_active"])
     return redirect(f"/clock/employees/?{urlencode({'ok': f'{worker.username} is active again.'})}")

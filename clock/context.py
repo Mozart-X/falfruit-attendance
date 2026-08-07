@@ -1,6 +1,12 @@
 """Template context processors (globals available in every template)."""
 from . import nepdate
-from .models import AttendanceRequest, WorkerProfile
+from .models import AttendanceRequest, SiteSettings, WorkerProfile
+
+
+def site(request):
+    """Company name, logos, accent colour — every template reads `site.*`
+    instead of hardcoding a brand, so head office rebrands from Django admin."""
+    return {"site": SiteSettings.load()}
 
 
 def nav_badges(request):

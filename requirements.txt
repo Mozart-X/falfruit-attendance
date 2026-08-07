@@ -1,6 +1,8 @@
 Django>=6.0
 whitenoise>=6.8
-waitress>=3.0
+waitress>=3.0          # Windows dev server; on Linux use gunicorn instead
+gunicorn>=22.0 ; sys_platform != "win32"
 nepali-datetime>=1.0.8
-openpyxl>=3.1
+openpyxl>=3.1          # Excel export
+Pillow>=10.0           # staff photo uploads (ImageField)
 

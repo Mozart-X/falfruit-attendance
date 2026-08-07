@@ -1,0 +1,17 @@
+{% extends "clock/base.html" %}
+{% block title %}Session expired{% endblock %}
+
+{% block style %}
+ body{display:flex;min-height:100vh;align-items:center;justify-content:center}
+ .card{width:100%;max-width:360px;padding:26px;text-align:center}
+ a.btn{display:block;margin-top:18px;padding:14px;border-radius:11px;
+       background:var(--acc);color:#fff;font-size:16px;font-weight:600}
+{% endblock %}
+
+{% block content %}
+ <div class="card">
+   <h1>This page was open too long</h1>
+   <div class="sub">Nothing was saved. Open a fresh page and try again.</div>
+   <a class="btn" href="{% url 'login' %}">Start again</a>
+ </div>
+{% endblock %}

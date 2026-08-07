@@ -17,13 +17,16 @@
        <tbody>
        {% for r in rows %}
          <tr><td>{{ r.code }}</td>
-             <td><a href="{% url 'worker_month' r.worker_id %}?y={{ year }}&m={{ month }}">{{ r.worker }}</a></td>
+             {# no worker_id = the account was deleted; history stays, the link can't #}
+             <td>{% if r.worker_id %}<a href="{% url 'worker_month' r.worker_id %}?y={{ year }}&m={{ month }}">{{ r.worker }}</a>
+                 {% else %}{{ r.worker }} <span class="mut" style="font-size:11px">· removed</span>{% endif %}</td>
              <td>{{ r.branch }}</td><td>{{ r.days }} / {{ month_days }}</td>
              <td>{{ r.total }}</td>
              <td class="ot">{{ r.overtime }}</td><td class="sh">{{ r.under }}</td>
              <td>{% if r.flagged_days %}<span class="flag">⚠ {{ r.flagged_days }}</span>{% endif %}
                  {% if r.missed %} <span class="miss">no-OUT {{ r.missed }}</span>{% endif %}
-                 {% if not r.flagged_days and not r.missed %}<span class="mut">—</span>{% endif %}</td></tr>
+                 {% if r.moved_days %}<span class="moved" title="Days opened and closed at different branches">moved {{ r.moved_days }}</span>{% endif %}
+                 {% if not r.flagged_days and not r.missed and not r.moved_days %}<span class="mut">—</span>{% endif %}</td></tr>
        {% empty %}<tr><td colspan="8" class="mut">No punches this month.</td></tr>{% endfor %}
        </tbody>
      </table>

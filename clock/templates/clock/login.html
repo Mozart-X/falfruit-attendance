@@ -12,18 +12,29 @@
  .err{background:rgba(255,107,107,.12);color:#ff8f8f;padding:10px;border-radius:8px;
       font-size:13px;margin-top:12px}
  h1{font-size:20px}
+ /* Logo slot. Scales to fit whatever is uploaded — any resolution or aspect
+    ratio works, nothing is cropped or stretched. */
+ .logo{display:block;margin:0 auto 18px;max-width:100%;max-height:96px;
+       width:auto;height:auto}
+ .brandname{text-align:center;font-size:20px;font-weight:700;margin-bottom:18px}
 {% endblock %}
 
 {% block content %}
  {# autocomplete attributes = the browser offers to save the password #}
  <form class="card" method="post" autocomplete="on">
   {% csrf_token %}
-  <h1>Branch Attendance</h1><div class="sub">Sign in once — your device will remember you.</div>
+  {% if site.login_logo %}
+    <img class="logo" src="{{ site.login_logo.url }}" alt="{{ site.company_name }}">
+  {% else %}
+    <div class="brandname">{{ site.company_name }}</div>
+  {% endif %}
+  <h1>Sign in</h1>
   {% if form.errors %}<div class="err">Wrong username or password.</div>{% endif %}
   <label>Username</label>
   <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus>
   <label>Password</label>
   <input name="password" type="password" autocomplete="current-password" required>
   <button type="submit">Sign in</button>
+  {% if site.support_note %}<div class="note" style="text-align:center">{{ site.support_note }}</div>{% endif %}
  </form>
 {% endblock %}

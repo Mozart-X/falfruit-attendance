@@ -7,7 +7,7 @@ from django.test import TestCase, Client
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import Branch, WorkerProfile, Punch, AttendanceRequest
+from .models import Branch, WorkerProfile, Punch, AttendanceRequest, SiteSettings
 from .hours import day_summary
 from .nepdate import today_bs, to_bs_parts
 
@@ -46,7 +46,8 @@ class PunchTests(TestCase):
         # 500m away: hard-rejected, nothing recorded
         r = jpost(self.c, "/clock/punch/", {"kind": "OUT", "lat": 27.6935, "lon": 85.405372})
         self.assertEqual(r.status_code, 403)
-        self.assertIn("Too far", r.json()["error"])
+        # message now names the branch and the distance
+        self.assertIn("you need to be within", r.json()["error"])
         self.assertEqual(Punch.objects.count(), 1)
         # back inside: checkout goes through
         r = jpost(self.c, "/clock/punch/", {"kind": "OUT", "lat": 27.685004, "lon": 85.405372})
@@ -85,15 +86,19 @@ class PunchTests(TestCase):
     def test_no_coords_rejected(self):
         r = jpost(self.c, "/clock/punch/", {"kind": "IN"})
         self.assertEqual(r.status_code, 403)
-        self.assertIn("Location required", r.json()["error"])
+        self.assertIn("Turn on location", r.json()["error"])
         self.assertEqual(Punch.objects.count(), 0)
 
-    def test_uncalibrated_branch_rejected(self):
+    def test_uncalibrated_branch_rejected_for_branch_staff(self):
+        """Branch staff are pinned to their home branch, so an uncalibrated one
+        leaves them nowhere to punch. (Regular staff are covered separately in
+        MultiBranchTests — they may use any calibrated branch.)"""
         b = Branch.objects.create(name="NewShop")            # no lat/lon yet
-        WorkerProfile.objects.filter(user=self.worker).update(branch=b)
+        WorkerProfile.objects.filter(user=self.worker).update(
+            branch=b, staff_type=WorkerProfile.BRANCH_ONLY)
         r = jpost(self.c, "/clock/punch/", {"kind": "IN", "lat": 27.685004, "lon": 85.405372})
         self.assertEqual(r.status_code, 403)
-        self.assertIn("not set", r.json()["error"])
+        self.assertIn("No branch location", r.json()["error"])
         self.assertEqual(Punch.objects.count(), 0)
 
     def test_calibrate_bad_payload_400(self):
@@ -604,3 +609,211 @@ class ExportTests(TestCase):
     def test_export_worker_403(self):
         c = Client(); c.force_login(self.u1)
         self.assertEqual(c.get(f"/clock/export/?y={self.by}&m={self.bm}").status_code, 403)
+
+
+class MultiBranchTests(TestCase):
+    """Regular staff may punch anywhere and the branch is recorded; branch staff
+    are pinned to their home branch."""
+
+    def setUp(self):
+        self.home = Branch.objects.create(name="Home", lat=27.7000, lon=85.3000, radius_m=80)
+        self.other = Branch.objects.create(name="Other", lat=27.8000, lon=85.4000, radius_m=80)
+        self.dead = Branch.objects.create(name="Uncalibrated")      # no lat/lon
+        self.w = User.objects.create_user("multi", password="x")
+        self.prof = WorkerProfile.objects.create(user=self.w, branch=self.home)
+        self.c = Client()
+        self.c.force_login(self.w)
+
+    def test_regular_staff_may_punch_at_another_branch(self):
+        self.prof.staff_type = WorkerProfile.REGULAR
+        self.prof.save()
+        r = jpost(self.c, "/clock/punch/", {"kind": "IN", "lat": 27.8000, "lon": 85.4000})
+        self.assertTrue(r.json()["ok"])
+        self.assertEqual(r.json()["branch"], "Other")
+        p = Punch.objects.get()
+        self.assertEqual(p.branch, self.other)      # recorded where they actually were
+        self.assertTrue(p.away)                     # and marked as away from home
+
+    def test_branch_staff_may_not_punch_elsewhere(self):
+        self.prof.staff_type = WorkerProfile.BRANCH_ONLY
+        self.prof.save()
+        r = jpost(self.c, "/clock/punch/", {"kind": "IN", "lat": 27.8000, "lon": 85.4000})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(Punch.objects.count(), 0)
+
+    def test_uncalibrated_branches_are_never_punchable(self):
+        self.prof.staff_type = WorkerProfile.REGULAR
+        self.prof.save()
+        self.assertNotIn(self.dead, self.prof.allowed_branches())
+
+    def test_nearest_branch_wins_when_two_overlap(self):
+        """Two branches close together: the punch must land on the nearer one."""
+        near = Branch.objects.create(name="Near", lat=27.70005, lon=85.30005, radius_m=500)
+        self.prof.staff_type = WorkerProfile.REGULAR
+        self.prof.save()
+        from .views.worker import nearest_branch
+        b, _ = nearest_branch(self.prof.allowed_branches(), 27.70005, 85.30005)
+        self.assertEqual(b, near)
+
+    def test_home_branch_wins_when_fences_overlap(self):
+        """Two branches close enough that both fences cover the worker, with the
+        OTHER one nearer. Their own branch must still be the one recorded."""
+        from .views.worker import nearest_branch
+        self.prof.staff_type = WorkerProfile.REGULAR
+        self.prof.save()
+        # worker stands 20m north of home; the overlapping branch is centred
+        # exactly where they stand, so it is strictly nearer than home
+        here_lat, here_lon = 27.70018, 85.3000
+        overlap = Branch.objects.create(name="Overlap", lat=here_lat, lon=here_lon,
+                                        radius_m=500)
+        opts = self.prof.allowed_branches()
+
+        without, d1 = nearest_branch(opts, here_lat, here_lon)
+        self.assertEqual(without, overlap)          # plain nearest picks the neighbour
+
+        with_pref, d2 = nearest_branch(opts, here_lat, here_lon,
+                                       prefer_id=self.home.id)
+        self.assertEqual(with_pref, self.home)      # preference pulls it back home
+        self.assertGreater(d2, d1)                  # even though home is further away
+
+    def test_walking_to_another_branch_still_resolves_there(self):
+        """The preference must not trap them at home when they genuinely leave."""
+        from .views.worker import nearest_branch
+        self.prof.staff_type = WorkerProfile.REGULAR
+        self.prof.save()
+        b, _ = nearest_branch(self.prof.allowed_branches(), 27.8000, 85.4000,
+                              prefer_id=self.home.id)
+        self.assertEqual(b, self.other)
+
+    def test_punch_api_records_home_when_fences_overlap(self):
+        self.prof.staff_type = WorkerProfile.REGULAR
+        self.prof.save()
+        Branch.objects.create(name="Overlap", lat=27.70018, lon=85.3000, radius_m=500)
+        r = jpost(self.c, "/clock/punch/", {"kind": "IN", "lat": 27.70018, "lon": 85.3000})
+        self.assertTrue(r.json()["ok"])
+        self.assertEqual(r.json()["branch"], "Home")
+        self.assertEqual(Punch.objects.get().branch, self.home)
+
+    def test_day_moved_detects_cross_branch_shift(self):
+        from .hours import day_moved
+        now = timezone.now()
+        same = [Punch.objects.create(user=self.w, branch=self.home, kind="IN",
+                                    at=now - timedelta(hours=4)),
+                Punch.objects.create(user=self.w, branch=self.home, kind="OUT",
+                                     at=now - timedelta(hours=1))]
+        self.assertFalse(day_moved(same))
+        same[1].branch = self.other
+        same[1].save()
+        self.assertTrue(day_moved(same))
+
+    def test_extra_branch_grants_access_to_branch_staff(self):
+        self.prof.staff_type = WorkerProfile.BRANCH_ONLY
+        self.prof.save()
+        self.prof.extra_branches.add(self.other)
+        r = jpost(self.c, "/clock/punch/", {"kind": "IN", "lat": 27.8000, "lon": 85.4000})
+        self.assertTrue(r.json()["ok"])
+        self.assertEqual(Punch.objects.get().branch, self.other)
+
+
+class DeletionSafetyTests(TestCase):
+    """Deleting a staff account must not destroy payroll history."""
+
+    def setUp(self):
+        self.b = Branch.objects.create(name="B", lat=27.7, lon=85.3, radius_m=80)
+        self.w = User.objects.create_user("gone", password="x")
+        WorkerProfile.objects.create(user=self.w, branch=self.b, full_name="Gone Person",
+                                     emp_code="E9")
+
+    def test_delete_user_keeps_punches_with_frozen_name(self):
+        p = Punch.objects.create(user=self.w, branch=self.b, kind="IN")
+        self.w.delete()
+        p.refresh_from_db()
+        self.assertIsNone(p.user_id)                    # detached, not deleted
+        self.assertEqual(p.worker_name, "Gone Person")  # still identifiable
+        self.assertEqual(p.worker_code, "E9")
+        self.assertEqual(p.display_name, "Gone Person")
+
+    def test_snapshot_is_stamped_on_create(self):
+        p = Punch.objects.create(user=self.w, branch=self.b, kind="IN")
+        self.assertEqual(p.worker_name, "Gone Person")
+
+    def test_reports_survive_a_deleted_worker(self):
+        Punch.objects.create(user=self.w, branch=self.b, kind="IN")
+        self.w.delete()
+        admin = User.objects.create_user("boss2", password="x", is_staff=True)
+        c = Client(); c.force_login(admin)
+        for url in ("/clock/summary/", "/clock/monthly/", "/clock/dashboard/"):
+            self.assertEqual(c.get(url).status_code, 200, url)
+
+
+class RequestValidationTests(TestCase):
+    """A request the approver can never accept must not be accepted from the worker."""
+
+    def setUp(self):
+        self.b = Branch.objects.create(name="B", lat=27.7, lon=85.3, radius_m=80)
+        self.w = User.objects.create_user("req", password="x")
+        WorkerProfile.objects.create(user=self.w, branch=self.b)
+        self.admin = User.objects.create_user("boss3", password="x", is_staff=True)
+        self.c = Client(); self.c.force_login(self.w)
+        self.day = timezone.localdate() - timedelta(days=3)
+
+    def _post(self, **extra):
+        return self.c.post("/clock/request/", {**bsd(self.day), "reason": "t", **extra})
+
+    def test_checkout_only_with_no_checkin_is_refused_at_submit(self):
+        r = self._post(time_in="", time_out="17:00")
+        self.assertContains(r, "no check-in on record")
+        self.assertEqual(AttendanceRequest.objects.count(), 0)
+
+    def test_duplicate_pending_request_blocked(self):
+        self._post(time_in="09:00", time_out="17:00")
+        r = self._post(time_in="09:00", time_out="17:00")
+        self.assertContains(r, "already have a request waiting")
+        self.assertEqual(AttendanceRequest.objects.filter(status="P").count(), 1)
+
+    def test_checkout_only_allowed_when_a_checkin_is_open(self):
+        """The one case where a lone check-out DOES make sense."""
+        at = timezone.make_aware(timezone.datetime.combine(
+            self.day, timezone.datetime.min.time()).replace(hour=9))
+        Punch.objects.create(user=self.w, branch=self.b, kind="IN", at=at)
+        r = self._post(time_in="", time_out="17:00")
+        self.assertEqual(AttendanceRequest.objects.count(), 1)
+
+    def test_approval_writes_punches(self):
+        self._post(time_in="09:00", time_out="17:00")
+        req = AttendanceRequest.objects.get()
+        ca = Client(); ca.force_login(self.admin)
+        ca.post(f"/clock/request/{req.id}/approve/")
+        req.refresh_from_db()
+        self.assertEqual(req.status, "A")
+        self.assertEqual(Punch.objects.filter(user=self.w, at__date=self.day).count(), 2)
+
+
+class SiteSettingsTests(TestCase):
+    def test_singleton_never_duplicates(self):
+        a = SiteSettings.load()
+        b = SiteSettings.objects.create(company_name="Second")
+        self.assertEqual(SiteSettings.objects.count(), 1)
+        self.assertEqual(a.pk, b.pk)
+
+    def test_delete_is_refused(self):
+        s = SiteSettings.load()
+        s.delete()
+        self.assertTrue(SiteSettings.objects.filter(pk=s.pk).exists())
+
+    def test_policy_numbers_reach_the_punch_page(self):
+        s = SiteSettings.load()
+        s.reveal_ms = 1234
+        s.save()
+        b = Branch.objects.create(name="B", lat=27.7, lon=85.3, radius_m=80)
+        w = User.objects.create_user("cfg", password="x")
+        WorkerProfile.objects.create(user=w, branch=b)
+        c = Client(); c.force_login(w)
+        self.assertContains(c.get("/clock/"), "REVEAL=1234")
+
+    def test_duty_minutes_drive_the_hour_math(self):
+        s = SiteSettings.load()
+        s.duty_minutes = 600
+        s.save()
+        from .hours import duty_minutes
+        self.assertEqual(duty_minutes(), 600)

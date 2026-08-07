@@ -6,6 +6,7 @@
 - requests.py worker attendance requests + head-office approval
 - export.py   Excel export
 - pwa.py      manifest + service worker
+- errors.py   friendly CSRF-failure page
 - _common.py  shared guard/month helpers
 """
 from .worker import home, clock, punch, calibrate, profile, device_check, device_request
@@ -19,6 +20,7 @@ from .requests import (request_attendance, requests_list,
                        device_approve, device_reject)
 from .export import export_xlsx
 from .pwa import manifest, service_worker
+from .errors import csrf_failure
 
 __all__ = [
     "home", "clock", "punch", "calibrate", "profile", "device_check", "device_request",
@@ -29,5 +31,5 @@ __all__ = [
     "branch_create", "branch_edit", "branch_delete",
     "request_attendance", "requests_list", "request_approve", "request_reject",
     "device_approve", "device_reject",
-    "export_xlsx", "manifest", "service_worker",
+    "export_xlsx", "manifest", "service_worker", "csrf_failure",
 ]

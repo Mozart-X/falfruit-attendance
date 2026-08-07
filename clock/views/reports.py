@@ -7,14 +7,14 @@ workers rolled up). No pay math here — that's clock/hours.py.
 from collections import defaultdict
 from datetime import timedelta
 
-from django.conf import settings
 from django.contrib.auth.models import User
 from django.shortcuts import render, get_object_or_404
 from django.utils import timezone
 
 from .. import nepdate
-from ..hours import day_summary, day_blocks, fmt_min, fmt_diff, group_by_day, month_totals
-from ..models import Punch, Branch, WorkerProfile, AttendanceRequest
+from ..hours import (day_summary, day_blocks, day_moved, duty_minutes, fmt_min,
+                     fmt_diff, group_by_day, month_totals)
+from ..models import Punch, Branch, WorkerProfile, AttendanceRequest, SiteSettings
 from ._common import staff_required, month_params, month_nav
 
 SUMMARY_DAYS = 62   # how far back the daily table goes
@@ -24,6 +24,7 @@ SUMMARY_DAYS = 62   # how far back the daily table goes
 def dashboard(request):
     """Landing page: today's staff status at a glance + stat tiles."""
     today = timezone.localdate()
+    cfg = SiteSettings.load()
     profiles = list(WorkerProfile.objects.filter(user__is_active=True, user__is_staff=False)
                     .select_related("user", "branch").order_by("branch__name", "user__username"))
     punches_today = defaultdict(list)
@@ -34,7 +35,7 @@ def dashboard(request):
     n_duty = n_done = n_absent = 0
     for prof in profiles:
         plist = punches_today.get(prof.user_id, [])
-        s = day_summary(plist)
+        s = day_summary(plist, cfg)
         if not plist:
             status = "absent"; n_absent += 1
         elif s["open"]:
@@ -80,20 +81,24 @@ def employees(request):
 @staff_required
 def summary(request):
     """Daily table: one row per worker per day, newest first."""
+    cfg = SiteSettings.load()
     since = timezone.localdate() - timedelta(days=SUMMARY_DAYS)
     groups = defaultdict(list)
-    for p in Punch.objects.filter(at__date__gte=since).select_related("user", "branch"):
-        groups[(timezone.localtime(p.at).date(), p.user.username)].append(p)
+    # group by display_name, not p.user.username: a deleted account leaves
+    # user=None on its punches and dereferencing it here used to 500 the page
+    for p in Punch.objects.filter(at__date__gte=since).select_related("user__profile", "branch"):
+        groups[(timezone.localtime(p.at).date(), p.display_name)].append(p)
     rows = []
     for (d, u), plist in sorted(groups.items(), reverse=True):
-        s = day_summary(plist)
+        s = day_summary(plist, cfg)
         by, bm = nepdate.bs_year_month(d)
-        diff, diff_cls = fmt_diff(s["total_min"])
+        diff, diff_cls = fmt_diff(s["total_min"], cfg)
         rows.append({
             "date_bs": nepdate.bs_str(d), "y": by, "m": bm,
             "diff": diff, "diff_cls": diff_cls,
             "worker": u, "worker_id": plist[0].user_id,
             "branch": ", ".join(sorted({x.branch.name for x in plist if x.branch})) or "-",
+            "moved": day_moved(plist),
             "worked": fmt_min(s["worked_min"]),
             "total": fmt_min(s["total_min"]),
             "flagged": any(x.flagged for x in plist),
@@ -101,7 +106,7 @@ def summary(request):
             "missed_out": s["missed_out"],
         })
     return render(request, "clock/reports/summary.html", {"rows": rows,
-        "duty": settings.DUTY_MINUTES // 60})
+        "duty": duty_minutes(cfg) // 60})
 
 
 @staff_required
@@ -110,26 +115,36 @@ def monthly(request):
     y, m = month_params(request)
     start, end = nepdate.month_range_ad(y, m)
     month_days = (end - start).days
+    cfg = SiteSettings.load()
+    # key on user_id (None for deleted accounts) rather than the User object, so
+    # a deleted worker's month still appears instead of crashing the page
     by_user = defaultdict(list)
     for p in Punch.objects.filter(at__date__gte=start, at__date__lt=end).select_related(
             "user__profile", "branch"):
-        by_user[p.user].append(p)
+        by_user[p.user_id].append(p)
 
     rows = []
-    for user in sorted(by_user, key=lambda u: u.username):
-        prof = getattr(user, "profile", None)
-        t = month_totals(group_by_day(by_user[user]))
+    def sort_key(uid):
+        first = by_user[uid][0]
+        return (uid is None, first.display_name.lower())
+
+    for uid in sorted(by_user, key=sort_key):
+        plist = by_user[uid]
+        user = plist[0].user                      # None once the account is gone
+        prof = getattr(user, "profile", None) if user else None
+        t = month_totals(group_by_day(plist), cfg)
         rows.append({
-            "code": (prof.emp_code if prof and prof.emp_code else "—"),
-            "worker": prof.name if prof else user.username, "worker_id": user.id,
+            "code": (prof.emp_code if prof and prof.emp_code else plist[0].worker_code or "—"),
+            "worker": plist[0].display_name, "worker_id": uid,
             "branch": ", ".join(sorted(t["branches"])) or "-",
             "days": t["days"],
             "worked": fmt_min(t["worked"]), "total": fmt_min(t["total"]),
             "overtime": fmt_min(t["ot"]), "under": fmt_min(t["under"]),
             "flagged_days": t["flagged_days"], "missed": t["missed"],
+            "moved_days": t["moved_days"],
         })
 
-    ctx = {"rows": rows, "duty": settings.DUTY_MINUTES // 60, "month_days": month_days}
+    ctx = {"rows": rows, "duty": duty_minutes(cfg) // 60, "month_days": month_days}
     ctx.update(month_nav(y, m))
     return render(request, "clock/reports/monthly.html", ctx)
 
@@ -161,6 +176,7 @@ def branch_detail(request, bid):
     y, m = month_params(request)
     start, end = nepdate.month_range_ad(y, m)
     today = timezone.localdate()
+    cfg = SiteSettings.load()
     profiles = list(branch.workerprofile_set.filter(user__is_active=True, user__is_staff=False)
                     .select_related("user").order_by("user__username"))
     uids = [p.user_id for p in profiles]
@@ -177,8 +193,8 @@ def branch_detail(request, bid):
     for prof in profiles:
         u = prof.user
         tp = today_by_user.get(u.id, [])
-        ts = day_summary(tp)
-        t = month_totals(group_by_day(month_by_user.get(u.id, [])))
+        ts = day_summary(tp, cfg)
+        t = month_totals(group_by_day(month_by_user.get(u.id, [])), cfg)
         rows.append({
             "user": u, "name": prof.name,
             "status": "absent" if not tp else ("on duty" if ts["open"] else "done"),
@@ -199,18 +215,20 @@ def worker_month(request, uid):
     prof = getattr(worker, "profile", None)
     y, m = month_params(request)
     start, end = nepdate.month_range_ad(y, m)
+    cfg = SiteSettings.load()
 
     days = group_by_day(worker.punches.filter(at__date__gte=start, at__date__lt=end).select_related("branch"))
     rows = []
     for d in sorted(days, reverse=True):
         plist = days[d]
-        s = day_summary(plist)
-        diff, diff_cls = fmt_diff(s["total_min"])
+        s = day_summary(plist, cfg)
+        diff, diff_cls = fmt_diff(s["total_min"], cfg)
         by, bm, bd = nepdate.to_bs_parts(d)
         rows.append({
             "diff": diff, "diff_cls": diff_cls, "by": by, "bm": bm, "bd": bd,
             "date_bs": f'{d.strftime("%a")} {nepdate.bs_day_month(d)}',
             "branch": ", ".join(sorted({x.branch.name for x in plist if x.branch})) or "-",
+            "moved": day_moved(plist),
             "blocks": day_blocks(plist),
             "worked": fmt_min(s["worked_min"]), "total": fmt_min(s["total_min"]),
             "flagged": any(x.flagged for x in plist),
@@ -218,15 +236,16 @@ def worker_month(request, uid):
         })
 
     join_parts = nepdate.to_bs_parts(prof.join_date) if prof and prof.join_date else None
-    t = month_totals(days)
+    t = month_totals(days, cfg)
     ctx = {
         "worker": worker, "prof": prof, "display_name": prof.name if prof else worker.username,
         "branch": prof.branch if prof else None, "rows": rows,
-        "duty": settings.DUTY_MINUTES // 60,
+        "duty": duty_minutes(cfg) // 60,
         "join_parts": join_parts,
         "t_days": t["days"], "t_worked": fmt_min(t["worked"]), "t_total": fmt_min(t["total"]),
         "t_ot": fmt_min(t["ot"]), "t_under": fmt_min(t["under"]),
         "t_under_days": t["under_days"], "t_flagged": t["flagged_days"], "t_missed": t["missed"],
+        "t_moved": t["moved_days"],
     }
     ctx.update(month_nav(y, m))
     return render(request, "clock/reports/worker.html", ctx)

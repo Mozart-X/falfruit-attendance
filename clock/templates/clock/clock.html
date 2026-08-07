@@ -28,7 +28,7 @@
    <a href="{% url 'profile' %}" style="display:flex;gap:10px;align-items:center;color:inherit">
      {% if photo %}<img src="{{ photo.url }}" alt="" style="width:38px;height:38px;border-radius:50%;object-fit:cover">
      {% else %}<span style="width:38px;height:38px;border-radius:50%;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:700">{{ punch_name|slice:":1"|upper }}</span>{% endif %}
-     <span class="who">Welcome, {{ punch_name }} <small>· {{ branch.name|default:"no branch set" }}</small></span>
+     <span class="who">Welcome, {{ punch_name }} <small>· <span id="branchLabel">{{ branch.name|default:"no branch set" }}</span></small></span>
    </a>
    <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}
      <button type="submit" class="lo">sign out</button>
@@ -36,8 +36,8 @@
  </div>
 
  {% if request.user.is_staff %}
- <div class="note" style="margin-bottom:12px">You're signed in as head office —
-   <a href="{% url 'dashboard' %}">go to the dashboard</a>. (Admins don't check in; make a staff account to clock in.)</div>
+ <div class="note" style="margin-bottom:12px">Head office —
+   <a href="{% url 'dashboard' %}">go to the dashboard</a>.</div>
  {% endif %}
 
  {# ---- live distance / verdict ---- #}
@@ -62,10 +62,10 @@
      <button class="out" id="outBtn" disabled>Check Out</button>
    </div>
    <div class="status" id="status"></div>
-   <div class="btns" style="margin-top:10px"><button class="cal" id="locBtn" style="display:none">Allow location</button></div>
+   <div class="btns" style="margin-top:10px"><button class="cal" id="locBtn" style="display:none">Turn on location</button></div>
    {% if request.user.is_staff and branch %}
    <div class="btns" style="margin-top:10px"><button class="cal" id="calBtn">Set “{{ branch.name }}” to my current spot</button></div>
-   <div class="note" id="calNote">Admin: stand at the branch and tap to calibrate its centre.</div>
+   <div class="note" id="calNote">Stand inside the branch, then tap to set its centre.</div>
    {% endif %}
  </div>
 
@@ -88,9 +88,11 @@
 /* All decisions that matter (geofence verdict, punch order) are made by the
    server — this script only displays state and sends coordinates. */
 const CSRF="{{ csrf_token }}";
-const RADIUS={{ branch.radius_m|default:80 }};
-const BLAT={{ branch.lat|default:"null" }}, BLON={{ branch.lon|default:"null" }};
-const COOLDOWN={{ cooldown }};
+/* every branch this worker may punch at (one for branch staff, all for
+   regular staff) — the page names whichever one they're standing in */
+const FENCES={{ fences|safe }};
+const HOME_ID={{ home_id|default:"null" }};   /* their own branch wins ties */
+const COOLDOWN={{ cooldown }}, REVEAL={{ reveal_ms }};
 let cur=null, isOpen={{ is_open|yesno:"true,false" }}, workedMin={{ worked_min }}, busy=false, coolLeft=0, inside=false, deviceOk=true;
 const $=id=>document.getElementById(id);
 
@@ -162,21 +164,49 @@ function hav(a,b,c,d){const R=6371000,r=x=>x*Math.PI/180;
  const dLa=r(c-a),dLo=r(d-b);const x=Math.sin(dLa/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(dLo/2)**2;
  return 2*R*Math.asin(Math.sqrt(x));}
 
+/* Mirrors the server's nearest_branch() exactly, so the screen never promises a
+   branch the punch won't record: home branch wins if we're inside it, else the
+   nearest fence we're inside, else the closest one for the "move closer" text. */
+function locate(){
+ let ins=null, pref=null, near=null;
+ for(const b of FENCES){
+  const d=hav(cur.lat,cur.lon,b.lat,b.lon);
+  if(near===null||d<near.d) near={b:b,d:d};
+  if(d<=b.r){
+   if(b.id===HOME_ID) pref={b:b,d:d};
+   if(ins===null||d<ins.d) ins={b:b,d:d};
+  }
+ }
+ return {ins:pref||ins, near:near};
+}
+
 function paint(){
  if(!cur){return;}
  $("acc").textContent="± "+Math.round(cur.acc)+" m";
- if(BLAT===null){
+ if(!FENCES.length){
   inside=false;
-  $("dist").textContent="—";$("verdict").textContent="Branch not calibrated — contact head office";
+  $("dist").textContent="—";
+  $("verdict").textContent="Branch location not set yet — contact head office";
   refreshButtons();return;
  }
- const d=hav(cur.lat,cur.lon,BLAT,BLON);
- inside=d<=RADIUS;
- $("dist").textContent=Math.round(d)+" m";
+ const {ins,near}=locate();
+ inside=!!ins;
+ const shown=ins||near;
+ $("dist").textContent=Math.round(shown.d)+" m";
  $("dist").style.color=inside?"var(--ok)":"var(--bad)";
  $("dot").style.background=inside?"var(--ok)":"var(--bad)";
- $("verdict").textContent=inside?"Inside branch area":"Too far from branch — move closer";
+ $("verdict").textContent=inside
+   ? "Inside "+ins.b.name
+   : "Too far from "+near.b.name+" — move closer";
+ if(inside) setBranchLabel(ins.b.name);
  refreshButtons();
+}
+
+/* keep the branch name in the header (it has always been there — this just
+   makes it follow the branch they're actually at) */
+function setBranchLabel(name){
+ const el=$("branchLabel");
+ if(el&&name&&el.textContent!==name) el.textContent=name;
 }
 function setButtons(){ $("inBtn").style.display=isOpen?"none":"block"; $("outBtn").style.display=isOpen?"block":"none"; }
 setButtons();
@@ -184,14 +214,16 @@ setButtons();
 async function punch(kind){
  if(busy || coolLeft>0 || !inside || !deviceOk) return;   // fence + approved device only
  busy=true; refreshButtons();
- /* little reward moment: ~5s of "Checking in…" dots, then the result pops in */
- const REVEAL=5000, started=Date.now();
+ /* Show "Checking in…" only long enough to register as feedback, then reveal.
+    REVEAL comes from Site settings in Django admin (default 400ms) — the old
+    hardcoded 5s wait was pure delay, the server had already answered. */
+ const started=Date.now();
  const base=(kind==="IN"?"Checking in":"Checking out");
  let n=1;
  $("status").classList.remove("pop");
  $("status").style.color="var(--mut)";
  $("status").textContent=base+"…";
- const anim=setInterval(()=>{$("status").textContent=base+"…".repeat(1+(n++%3));},450);
+ const anim=REVEAL>=600?setInterval(()=>{$("status").textContent=base+"…".repeat(1+(n++%3));},450):null;
  try{
   const body={kind, lat:cur?cur.lat:null, lon:cur?cur.lon:null, device:DEVICE};
   const r=await fetch("{% url 'punch' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":CSRF},body:JSON.stringify(body)});
@@ -205,16 +237,21 @@ async function punch(kind){
    busy=false; refreshButtons();
    return;
   }
-  await new Promise(res=>setTimeout(res, Math.max(0, REVEAL-(Date.now()-started))));
+  const left=REVEAL-(Date.now()-started);
+  if(left>0) await new Promise(res=>setTimeout(res,left));
   clearInterval(anim);
   isOpen=j.is_open; setButtons();
   workedMin=j.worked_min; renderWorked();
-  /* short + plain — a punch that got this far is always inside the fence */
-  $("status").textContent="✓ "+(j.kind==="IN"?"Checked in ":"Checked out ")+j.at;
+  if(j.branch) setBranchLabel(j.branch);
+  /* name the branch on the confirmation, so a worker at another branch can see
+     it was recorded there */
+  $("status").textContent="✓ "+(j.kind==="IN"?"Checked in ":"Checked out ")+j.at
+                          +(j.branch?" · "+j.branch:"");
   $("status").style.color="var(--ok)";
   $("status").classList.add("pop");
   busy=false;
-  startCooldown(Math.max(3, COOLDOWN-5));          // 5s already spent revealing
+  /* cooldown runs from the punch, minus whatever the reveal already used */
+  startCooldown(Math.max(2, COOLDOWN-Math.round(REVEAL/1000)));
  }catch(e){
   clearInterval(anim);
   $("status").textContent="No connection — not saved. Try again.";
@@ -249,25 +286,25 @@ function locProblem(msg){
 function startWatch(){
  navigator.geolocation.watchPosition(gotFix,
   e=>{locProblem(e.code===1
-      ? "Location is blocked — tap Allow location"
-      : "Searching for location… tap Allow location to retry");},
+      ? "Location is off — tap the button below"
+      : "Still looking for your location — tap the button below");},
   {enableHighAccuracy:true,maximumAge:0,timeout:15000});
 }
 if(!("geolocation" in navigator)){
  searching(false);
- $("verdict").textContent="This phone has no location — you can't check in here. Use another phone, or head office can add your time.";
+ $("verdict").textContent="This phone can't do location. Ask head office to record your time.";
 }else if(window.isSecureContext===false){
  searching(false);
- $("verdict").textContent="This link can't use location — open the app's HTTPS link (ask head office). Check-in is disabled here.";
+ $("verdict").textContent="Open the secure (https) link to check in — ask head office for it.";
 }else{
  $("locBtn").onclick=()=>{        // the tap old phones need before they ask
   searching(true);
-  $("verdict").textContent="Asking for location…";
+  $("verdict").textContent="Asking for your location…";
   navigator.geolocation.getCurrentPosition(
    p=>{gotFix(p);startWatch();},
    e=>{locProblem(e.code===1
-       ? "Still blocked. In your phone: allow Location for this browser and this site, then tap again."
-       : "No signal yet — step near a window or outside, then tap again.");},
+       ? "Your phone is still blocking it. Open your phone Settings, allow Location for this app, then tap again."
+       : "No signal yet — step outside or near a window, then tap again.");},
    {enableHighAccuracy:true,timeout:20000,maximumAge:0});
  };
  startWatch();

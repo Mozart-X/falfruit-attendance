@@ -1,0 +1,33 @@
+{% extends "admin/base.html" %}
+{% comment %}
+Puts the uploaded admin logo in the Django admin header and tints the admin
+accent to match. Both come from Site settings, so head office rebrands here
+without touching code. Falls back to the company name as text when no logo
+has been uploaded yet.
+{% endcomment %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site.company_name }}{% endblock %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+ :root{
+   --primary:{{ site.accent }};
+   --secondary:{{ site.accent }};
+   --link-fg:{{ site.accent }};
+   --header-bg:#2b323b;
+   --header-color:#fff;
+   --header-branding-color:#fff;
+ }
+ #site-name a{display:flex;align-items:center;gap:10px;color:#fff}
+ #site-name img{max-height:30px;max-width:180px;width:auto;height:auto}
+</style>
+{% endblock %}
+
+{% block branding %}
+<div id="site-name">
+  <a href="{% url 'admin:index' %}">
+    {% if site.admin_logo %}<img src="{{ site.admin_logo.url }}" alt="">{% endif %}
+    <span>{{ site.company_name }} — Attendance</span>
+  </a>
+</div>
+{% endblock %}

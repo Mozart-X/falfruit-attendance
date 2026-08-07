@@ -39,6 +39,7 @@
              <td>{{ r.total }}</td>
              <td class="{{ r.diff_cls }}">{{ r.diff }}</td>
              <td>{% if r.flagged %}<span class="flag">⚠</span>{% endif %}
+                 {% if r.moved %}<span class="moved" title="Opened and closed the shift at different branches">moved</span>{% endif %}
                  {% if r.missed_out %}<span class="miss">no OUT</span>{% elif r.open %}<span class="open">on duty</span>{% endif %}
                  <a class="editday" href="{% url 'worker_day' worker.id %}?y={{ r.by }}&m={{ r.bm }}&d={{ r.bd }}">edit</a></td></tr>
        {% empty %}<tr><td colspan="6" class="mut">No attendance in {{ month_name }} {{ year }}.</td></tr>{% endfor %}
@@ -49,7 +50,7 @@
            <td>{{ t_total }}</td>
            <td colspan="2"><span class="ot">OT {{ t_ot }}</span> · <span class="sh">Under {{ t_under }}</span></td></tr>
        <tr class="totrow2"><td colspan="6">{{ t_under_days }} underworked day{{ t_under_days|pluralize }} ·
-           {{ t_flagged }} flagged day{{ t_flagged|pluralize }} · {{ t_missed }} missing checkout{{ t_missed|pluralize }}</td></tr>
+           {{ t_flagged }} flagged day{{ t_flagged|pluralize }} · {{ t_missed }} missing checkout{{ t_missed|pluralize }}{% if t_moved %} · {{ t_moved }} day{{ t_moved|pluralize }} across two branches{% endif %}</td></tr>
        </tfoot>
        {% endif %}
      </table>

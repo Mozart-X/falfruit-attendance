@@ -3,11 +3,17 @@
 
 {% block style %}
  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-bottom:22px}
- .tile{border-radius:5px;padding:18px 18px;color:#fff;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+ /* the background here is a deliberate fallback: if a tile ever carries a class
+    with no rule below, it still renders readably instead of vanishing */
+ .tile{border-radius:5px;padding:18px 18px;color:#fff;background:var(--dark);
+       box-shadow:0 1px 2px rgba(0,0,0,.1)}
  .tile .v{font-size:34px;font-weight:700;line-height:1}
  .tile .l{font-size:12.5px;text-transform:uppercase;letter-spacing:.04em;opacity:.92;margin-top:8px}
+ /* every cls the dashboard view can emit needs a rule here — a missing one
+    leaves the tile with no background, i.e. white text on a white page */
  .tile.teal{background:var(--teal)}.tile.blue{background:var(--blue)}
- .tile.green{background:var(--ok)}.tile.red{background:var(--bad)}.tile.dark{background:var(--dark)}
+ .tile.green{background:var(--ok)}.tile.red{background:var(--bad)}
+ .tile.purple{background:var(--purple)}.tile.dark{background:var(--dark)}
 {% endblock %}
 
 {% block content %}

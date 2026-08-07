@@ -16,7 +16,13 @@
    <div class="bd">
      <form class="cform" method="post" action="{% url 'create_staff' %}">
        {% csrf_token %}
-       <label>Branch</label>
+       <label>Staff type</label>
+       <select name="staff_type">
+         {% for val, text in staff_types %}
+         <option value="{{ val }}" {% if vals.staff_type == val %}selected{% endif %}>{{ text }}</option>
+         {% endfor %}
+       </select>
+       <label>Home branch</label>
        <select name="branch">
          <option value="">— no branch yet —</option>
          {% for b in branches %}<option value="{{ b.id }}" {% if vals.branch == b.id|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
@@ -33,7 +39,9 @@
        <input name="phone" value="{{ vals.phone }}">
        <button type="submit" class="btn teal" style="margin-top:16px">Create staff</button>
      </form>
-     <p class="mut" style="font-size:12px;margin:12px 0 0">They sign in on their phone with this username + password and can check in immediately. Edit details or reset the password anytime from their page.</p>
+     <p class="mut" style="font-size:12px;margin:12px 0 0">They sign in on their phone with this
+       username and password. Regular staff can check in at any branch and the branch is recorded
+       on every punch; branch staff are limited to their home branch.</p>
    </div>
  </div>
 {% endblock %}

@@ -12,10 +12,13 @@
        <tbody>
        {% for r in rows %}
          <tr><td>{{ r.date_bs }}</td><td>{{ r.branch }}</td>
-             <td><a href="{% url 'worker_month' r.worker_id %}?y={{ r.y }}&m={{ r.m }}">{{ r.worker }}</a></td>
+             {# no worker_id = the account was deleted; history stays, the link can't #}
+             <td>{% if r.worker_id %}<a href="{% url 'worker_month' r.worker_id %}?y={{ r.y }}&m={{ r.m }}">{{ r.worker }}</a>
+                 {% else %}{{ r.worker }} <span class="mut" style="font-size:11px">· removed</span>{% endif %}</td>
              <td>{{ r.total }}</td>
              <td class="{{ r.diff_cls }}">{{ r.diff }}</td>
              <td>{% if r.flagged %}<span class="flag">⚠</span>{% endif %}
+                 {% if r.moved %}<span class="moved" title="Opened and closed the shift at different branches">moved</span>{% endif %}
                  {% if r.missed_out %}<span class="miss">no OUT</span>{% elif r.open %}<span class="open">on duty</span>{% endif %}</td></tr>
        {% empty %}<tr><td colspan="6" class="mut">No punches yet.</td></tr>{% endfor %}
        </tbody>

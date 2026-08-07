@@ -15,6 +15,21 @@ if not DEBUG and SECRET_KEY == _DEV_SECRET:
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "*").split(",") if h.strip()]
 CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
 
+# Quick-share tunnels hand out a RANDOM https://xxxx.trycloudflare.com host that
+# changes every time run-https.bat starts. Django rejects any HTTPS POST whose
+# Origin isn't trusted, so without these wildcards every single login and punch
+# through a tunnel died with "CSRF verification failed". Wildcards are safe here
+# because a CSRF token is still required — this only stops Django refusing the
+# request before it ever checks the token.
+# Only a leading "*." is a valid wildcard here, and plain-http LAN access needs
+# no entry at all — Django skips the origin check for non-HTTPS requests.
+CSRF_TRUSTED_ORIGINS += [
+    "https://*.trycloudflare.com",
+    "https://*.ngrok-free.app",
+    "https://*.ngrok.io",
+    "https://*.loca.lt",
+]
+
 # trust the tunnel/proxy's X-Forwarded-Proto so https is detected correctly
 # (harmless locally — the header simply isn't there); without this, login
 # POSTs through an HTTPS tunnel fail Django's CSRF origin check
@@ -48,18 +63,40 @@ MIDDLEWARE = [
 ROOT_URLCONF = "attendance_trial.urls"
 TEMPLATES = [{
     "BACKEND": "django.template.backends.django.DjangoTemplates",
-    "DIRS": [], "APP_DIRS": True,
+    # DIRS is searched before APP_DIRS, which is the only way to override
+    # admin/base_site.html: django.contrib.admin is ahead of clock in
+    # INSTALLED_APPS, and it must stay there so auth.admin claims User first
+    # (clock/admin.py unregisters it afterwards to add the purge action).
+    "DIRS": [BASE_DIR / "templates"], "APP_DIRS": True,
     "OPTIONS": {"context_processors": [
         "django.template.context_processors.request",
         "django.contrib.auth.context_processors.auth",
         "django.contrib.messages.context_processors.messages",
         "clock.context.nav_badges",
         "clock.context.bs_calendar",
+        "clock.context.site",
     ]},
 }]
+
+# friendly page instead of Django's bare "CSRF verification failed" wall
+CSRF_FAILURE_VIEW = "clock.views.csrf_failure"
 WSGI_APPLICATION = "attendance_trial.wsgi.application"
-DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}}
-AUTH_PASSWORD_VALIDATORS = []
+DATABASES = {"default": {
+    "ENGINE": "django.db.backends.sqlite3",
+    "NAME": BASE_DIR / "db.sqlite3",
+    # WAL lets reports read while a punch is being written instead of hitting
+    # "database is locked"; the timeout absorbs a burst of shift-change punches.
+    "OPTIONS": {"timeout": 20, "init_command": "PRAGMA journal_mode=WAL;"},
+}}
+
+# Head office sets worker passwords by hand (no email = no self-service reset),
+# so keep the rules light but stop the genuinely dangerous ones.
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+     "OPTIONS": {"min_length": 6}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Asia/Kathmandu"
 USE_I18N = True
@@ -82,7 +119,7 @@ SESSION_COOKIE_AGE = 60 * 60 * 24 * 90
 SESSION_EXPIRE_AT_BROWSER_CLOSE = False
 SESSION_SAVE_EVERY_REQUEST = True
 
-# --- attendance policy (edit here or move to a model later) ---
-DUTY_MINUTES = 8 * 60      # minimum duty per day
-SETUP_CREDIT_MIN = 0       # extra paid minutes per worked day (0 = off)
-PUNCH_MIN_GAP_SEC = 15     # a second punch within this window is rejected
+# --- attendance policy ---
+# Duty length, setup credit, punch gap and the punch reveal delay are NOT here
+# any more: head office edits them in Django admin under "Site settings", which
+# also holds the logos and company name. See clock/models.py:SiteSettings.

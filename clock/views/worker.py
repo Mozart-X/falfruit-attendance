@@ -5,11 +5,10 @@ Security decisions made HERE, not in the browser:
   radius is REJECTED (not recorded). Device problems => head office adds
   the day manually on the worker's sheet, or the worker uses another phone.
 - punches must alternate IN -> OUT (double-taps and stale pages get 409),
-- a second punch within PUNCH_MIN_GAP_SEC of the last one gets 429.
+- a second punch inside the configured minimum gap gets 429.
 """
 import json
 
-from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.http import JsonResponse
@@ -20,7 +19,7 @@ from django.views.decorators.http import require_POST
 
 from ..geo import haversine_m
 from ..hours import day_summary
-from ..models import Punch
+from ..models import Punch, SiteSettings
 
 
 def _today_punches(user):
@@ -35,15 +34,30 @@ def home(request):
 
 @login_required
 def clock(request):
-    """The one page a worker sees: distance, one button, hours so far."""
+    """The one page a worker sees: distance, one button, hours so far.
+
+    Same layout for everyone. Regular staff simply get more than one branch in
+    `fences`, and the page names whichever one they're standing in.
+    """
     prof = getattr(request.user, "profile", None)
-    branch = prof.branch if prof else None
-    s = day_summary(_today_punches(request.user))
+    cfg = SiteSettings.load()
+    today = _today_punches(request.user)
+    s = day_summary(today)
+    options = prof.allowed_branches() if prof else []
+    # where they punched in today, so the header keeps naming that branch even
+    # if GPS drifts out of range mid-shift
+    open_branch = next((p.branch for p in reversed(today) if p.kind == "IN" and p.branch), None)
     return render(request, "clock/clock.html", {
-        "branch": branch,
+        "branch": open_branch or (prof.branch if prof else None),
+        "fences": json.dumps([
+            {"id": b.id, "name": b.name, "lat": b.lat, "lon": b.lon, "r": b.radius_m}
+            for b in options]),
+        "n_fences": len(options),
+        "home_id": prof.branch_id if prof else None,
         "worked_min": int(round(s["total_min"])),
         "is_open": s["open"],
-        "cooldown": settings.PUNCH_MIN_GAP_SEC,
+        "cooldown": cfg.punch_gap_sec,
+        "reveal_ms": cfg.reveal_ms,
         "punch_name": prof.punch_name if prof else request.user.username,
         "photo": prof.photo if prof and prof.photo else None,
     })
@@ -125,12 +139,42 @@ def device_request(request):
     return JsonResponse({"ok": True, "status": "pending"})
 
 
+def nearest_branch(options, lat, lon, prefer_id=None):
+    """Which of these branches is the worker standing in?
+
+    Returns (branch, distance) when inside one, else (None, (closest, distance))
+    so the caller can name the branch they're nearest to. Takes the already-
+    fetched branch list — the caller needs it anyway, and re-querying per punch
+    would be wasted work.
+
+    Resolution order:
+      1. their home branch, if they are inside its fence (prefer_id) — so a
+         worker at their own branch is always recorded there, even when a
+         neighbouring branch's fence happens to overlap and is marginally nearer
+      2. otherwise the CLOSEST fence they are inside, which is what makes
+         walking into another branch just work with no extra step
+    """
+    inside = None
+    preferred = None
+    closest = None
+    for b in options:
+        d = haversine_m(lat, lon, b.lat, b.lon)
+        if closest is None or d < closest[1]:
+            closest = (b, d)
+        if d <= b.radius_m:
+            if b.id == prefer_id:
+                preferred = (b, d)
+            if inside is None or d < inside[1]:
+                inside = (b, d)
+    return preferred or inside or (None, closest)
+
+
 @login_required
 @require_POST
 def punch(request):
     """JSON API: {kind: IN|OUT, lat, lon, device} -> records the punch or 409s."""
     prof = getattr(request.user, "profile", None)
-    branch = prof.branch if prof else None
+    gap = SiteSettings.load().punch_gap_sec
     try:
         data = json.loads(request.body or "{}")
     except json.JSONDecodeError:
@@ -160,27 +204,33 @@ def punch(request):
                 "worked_min": int(round(s["total_min"])),
             }, status=409)
         # accidental fast taps: refuse a punch right after the previous one
-        if punches and (timezone.now() - punches[-1].at).total_seconds() < settings.PUNCH_MIN_GAP_SEC:
+        if punches and (timezone.now() - punches[-1].at).total_seconds() < gap:
             s = day_summary(punches)
             return JsonResponse({
                 "ok": False,
-                "error": f"Too soon — wait {settings.PUNCH_MIN_GAP_SEC} seconds.",
+                "error": f"Too soon — wait {gap} seconds.",
                 "is_open": is_open,
                 "worked_min": int(round(s["total_min"])),
             }, status=429)
 
-        # HARD geofence: reject anything not verified inside the fence
-        if not (branch and branch.calibrated()):
+        # HARD geofence: reject anything not verified inside a branch fence
+        if prof is None:
             return JsonResponse({"ok": False,
-                "error": "Branch location not set — contact head office."}, status=403)
+                "error": "No employee record — contact head office."}, status=403)
+        options = prof.allowed_branches()
+        if not options:
+            return JsonResponse({"ok": False,
+                "error": "No branch location is set up yet — contact head office."}, status=403)
         if lat is None or lon is None:
             return JsonResponse({"ok": False,
-                "error": "Location required to check in or out. Tap Allow location, or contact head office."}, status=403)
-        dist = haversine_m(lat, lon, branch.lat, branch.lon)
-        if dist > branch.radius_m:
+                "error": "Turn on location to check in or out."}, status=403)
+        branch, dist = nearest_branch(options, lat, lon, prefer_id=prof.branch_id)
+        if branch is None:
+            near, near_d = dist
             return JsonResponse({"ok": False,
-                "error": f"Too far from the branch ({round(dist)} m — limit {branch.radius_m} m). "
-                         "Go inside the branch to check in or out."}, status=403)
+                "error": f"You're {round(near_d)} m from {near.name} — "
+                         f"you need to be within {near.radius_m} m. Go inside to check in."},
+                status=403)
         Punch.objects.create(user=request.user, branch=branch, kind=kind,
                              lat=lat, lon=lon, distance_m=dist, flagged=False)
 
@@ -189,6 +239,7 @@ def punch(request):
         "ok": True, "kind": kind,
         "at": timezone.localtime().strftime("%I:%M %p").lstrip("0"),
         "distance": round(dist),
+        "branch": branch.name,
         "worked_min": int(round(s["total_min"])),
         "is_open": s["open"],
     })
