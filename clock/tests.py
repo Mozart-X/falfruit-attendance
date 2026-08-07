@@ -817,3 +817,79 @@ class SiteSettingsTests(TestCase):
         s.save()
         from .hours import duty_minutes
         self.assertEqual(duty_minutes(), 600)
+
+
+class ManualDayBranchTests(TestCase):
+    """Manual entries and day edits must record where the person actually
+    worked, not their home branch — regular staff may work anywhere."""
+
+    def setUp(self):
+        self.home = Branch.objects.create(name="Home", lat=27.70, lon=85.30, radius_m=80)
+        self.other = Branch.objects.create(name="Other", lat=27.80, lon=85.40, radius_m=80)
+        self.w = User.objects.create_user("mb", password="x")
+        self.prof = WorkerProfile.objects.create(user=self.w, branch=self.home,
+                                                 staff_type=WorkerProfile.REGULAR)
+        self.admin = User.objects.create_user("boss4", password="x", is_staff=True)
+        self.c = Client(); self.c.force_login(self.admin)
+        self.day = timezone.localdate() - timedelta(days=5)
+
+    def _at(self, hour):
+        return timezone.make_aware(timezone.datetime.combine(
+            self.day, timezone.datetime.min.time()).replace(hour=hour))
+
+    def test_editing_times_does_not_relocate_the_day(self):
+        """Bug B: the day editor used to wipe the day and rewrite it against the
+        HOME branch, silently moving a day worked elsewhere."""
+        Punch.objects.create(user=self.w, branch=self.other, kind="IN", at=self._at(9))
+        Punch.objects.create(user=self.w, branch=self.other, kind="OUT", at=self._at(17))
+        by, bm, bd = to_bs_parts(self.day)
+        self.c.post(f"/clock/worker/{self.w.id}/day/save/", {
+            "date_y": by, "date_m": bm, "date_d": bd,
+            "time_in": ["09:30"], "time_out": ["17:30"],
+        })
+        day = list(Punch.objects.filter(user=self.w, at__date=self.day).order_by("at"))
+        self.assertEqual(len(day), 2)
+        self.assertEqual(timezone.localtime(day[0].at).hour, 9)
+        self.assertEqual(timezone.localtime(day[0].at).minute, 30)   # time did change
+        for p in day:
+            self.assertEqual(p.branch, self.other)                   # branch did NOT
+
+    def test_approved_request_uses_the_branch_on_the_request(self):
+        """Bug A: a manual day for roving staff used to land on the home branch."""
+        req = AttendanceRequest.objects.create(
+            user=self.w, branch=self.other, date=self.day,
+            time_in=timezone.datetime.min.time().replace(hour=9),
+            time_out=timezone.datetime.min.time().replace(hour=17))
+        self.c.post(f"/clock/request/{req.id}/approve/")
+        req.refresh_from_db()
+        self.assertEqual(req.status, "A")
+        made = Punch.objects.filter(user=self.w, at__date=self.day)
+        self.assertEqual(made.count(), 2)
+        for p in made:
+            self.assertEqual(p.branch, self.other)
+
+    def test_falls_back_to_home_branch_when_nothing_says_otherwise(self):
+        from .views.manage import apply_manual_day
+        ok, msg = apply_manual_day(self.w, self.day, "09:00", "17:00")
+        self.assertTrue(ok, msg)
+        for p in Punch.objects.filter(user=self.w, at__date=self.day):
+            self.assertEqual(p.branch, self.home)
+
+    def test_closing_an_open_day_keeps_that_days_branch(self):
+        """An open check-in at Other, closed later, must stay at Other."""
+        Punch.objects.create(user=self.w, branch=self.other, kind="IN", at=self._at(9))
+        from .views.manage import apply_manual_day
+        ok, msg = apply_manual_day(self.w, self.day, "", "17:00")
+        self.assertTrue(ok, msg)
+        out = Punch.objects.get(user=self.w, at__date=self.day, kind="OUT")
+        self.assertEqual(out.branch, self.other)
+
+    def test_multi_branch_worker_gets_a_branch_picker(self):
+        cw = Client(); cw.force_login(self.w)
+        self.assertContains(cw.get("/clock/request/"), "Which branch were you at?")
+
+    def test_branch_only_worker_gets_no_picker(self):
+        self.prof.staff_type = WorkerProfile.BRANCH_ONLY
+        self.prof.save()
+        cw = Client(); cw.force_login(self.w)
+        self.assertNotContains(cw.get("/clock/request/"), "Which branch were you at?")

@@ -44,6 +44,14 @@ re-derived. `README.md` covers normal setup and is still accurate.
   every logo would break live. WhiteNoise cannot fix this — it indexes at
   startup, so a logo uploaded later needs a restart. Now served by
   `django.views.static.serve` unconditionally (`urls.py`), deliberately.
+- **Manual days were filed against the HOME branch.** Two places hardcoded
+  `prof.branch`: `apply_manual_day` (a forgotten day at another branch was
+  recorded at home) and `worker_day_save` (which deletes and rewrites a day, so
+  merely correcting a *time* silently relocated the day to the home branch —
+  destroying real data during an unrelated edit). Both now go through
+  `day_branch(worker, d, fallback)`: the day's existing branch → an explicitly
+  passed branch → home. Requests carry a branch and multi-branch workers get a
+  picker on the request form. Locked by `ManualDayBranchTests`.
 - `worker_edit` 500'd for any user without a profile (e.g. `createsuperuser`).
 - `staff_activate` had no `is_staff` guard (`staff_dormant` did).
 - `AUTH_PASSWORD_VALIDATORS` was `[]`; SQLite had no WAL / busy timeout.
@@ -69,7 +77,14 @@ re-derived. `README.md` covers normal setup and is still accurate.
 5. **Home branch wins fence ties.** If two fences overlap the worker, their own
    branch is recorded even when a neighbour is marginally nearer — but walking to
    another branch still resolves there with no extra tap.
-6. **DO NOT change the check-in/check-out interface.** Owner was explicit
+6. **Staff type is freely editable after the fact** — dropdown on the user's
+   admin page, plus bulk actions on `/admin/clock/workerprofile/`. NOTE a naming
+   risk: the owner's first description had "branch staff" as the multi-branch
+   type, then flipped it. Current labels are "Regular staff — may punch at any
+   branch" and "Branch staff — home branch only". If the owner ever says
+   "promoted to branch staff" meaning *more* access, the labels read backwards
+   to them — confirm before acting, don't just swap the semantics.
+7. **DO NOT change the check-in/check-out interface.** Owner was explicit
    ("staff freak out"). Same buttons, same positions, same flow. The branch name
    in the header was already there; it now follows the branch they're actually at.
 
@@ -123,8 +138,9 @@ exists, frozen `worker_name` after deletion) and `punch.away`. Never
 python manage.py test
 ```
 
-79 tests pass. New classes worth knowing: `MultiBranchTests` (9),
-`DeletionSafetyTests`, `RequestValidationTests`, `SiteSettingsTests`.
+85 tests pass. New classes worth knowing: `MultiBranchTests` (9),
+`DeletionSafetyTests`, `RequestValidationTests`, `SiteSettingsTests`,
+`ManualDayBranchTests` (6).
 
 Three pre-existing tests were **intentionally** updated, not papered over: two
 asserted on user-facing copy I reworded (403 behaviour unchanged), and

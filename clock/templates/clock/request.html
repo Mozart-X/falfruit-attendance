@@ -29,6 +29,14 @@
      {% csrf_token %}
      <label>Which day?</label>
      {% include "clock/_bsdate.html" with name="date" %}
+     {% if branches %}
+     {# only shown to staff who can work at more than one branch #}
+     <label>Which branch were you at?</label>
+     <select name="branch" style="width:100%;padding:12px;border-radius:10px;
+        border:1px solid var(--line);background:#0d151d;color:var(--ink);font-size:16px">
+       {% for b in branches %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}
+     </select>
+     {% endif %}
      <label>Check-in time (leave blank if not needed)</label>
      <input type="time" name="time_in">
      <label>Check-out time (leave blank if not needed)</label>

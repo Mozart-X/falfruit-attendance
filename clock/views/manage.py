@@ -27,13 +27,33 @@ def _wback(uid, d=None, **msg):
     return redirect(f"/clock/worker/{uid}/?{urlencode(msg)}")
 
 
-def apply_manual_day(worker, d, in_s, out_s, commit=True):
+def day_branch(worker, d, fallback=None):
+    """Which branch a given day was actually worked at.
+
+    Matters for regular staff, who may punch anywhere: a manual entry must not
+    be filed against their home branch just because that is what their profile
+    says. Falls back to the passed branch, then the home branch.
+    """
+    existing = worker.punches.filter(at__date=d).exclude(branch=None).order_by("at").first()
+    if existing:
+        return existing.branch
+    if fallback:
+        return fallback
+    prof = getattr(worker, "profile", None)
+    return prof.branch if prof else None
+
+
+def apply_manual_day(worker, d, in_s, out_s, commit=True, branch=None):
     """Validate, and optionally write, IN/OUT punches for one day.
 
     Returns (ok, message). ONE rule set, used by three callers: the admin
     fix-form, attendance-request approval, and the worker's request form
     (with commit=False). Validating in only one of those is how a worker
     used to file a request that approval could never accept.
+
+    `branch` says where the day was worked. Left blank it is inferred from the
+    day's existing punches, then the worker's home branch — never blindly the
+    home branch, which would misfile every manual day for roving staff.
     """
     if d > timezone.localdate():
         return False, "That day is in the future."
@@ -69,14 +89,14 @@ def apply_manual_day(worker, d, in_s, out_s, commit=True):
     if not commit:
         return True, f"{what} can be recorded for {nepdate.bs_str(d)}."
 
-    prof = getattr(worker, "profile", None)
-    branch = prof.branch if prof else None
+    at_branch = day_branch(worker, d, fallback=branch)
     with transaction.atomic():
         if t_in:
-            Punch.objects.create(user=worker, branch=branch, kind="IN", at=t_in, flagged=False)
+            Punch.objects.create(user=worker, branch=at_branch, kind="IN", at=t_in, flagged=False)
         if t_out:
-            Punch.objects.create(user=worker, branch=branch, kind="OUT", at=t_out, flagged=False)
-    return True, f"{what} saved for {nepdate.bs_str(d)}."
+            Punch.objects.create(user=worker, branch=at_branch, kind="OUT", at=t_out, flagged=False)
+    where = f" at {at_branch.name}" if at_branch else ""
+    return True, f"{what} saved for {nepdate.bs_str(d)}{where}."
 
 
 def _dayback(uid, d, **msg):
@@ -153,13 +173,14 @@ def worker_day_save(request, uid):
         return _dayback(uid, d, err="Times must look like 2:30 PM.")
     entries.sort(key=lambda e: e[1])
 
-    prof = getattr(worker, "profile", None)
-    branch = prof.branch if prof else None
+    # Read the day's real branch BEFORE deleting, so correcting a time doesn't
+    # silently relocate the day to the worker's home branch.
+    at_branch = day_branch(worker, d)
     with transaction.atomic():
         worker.punches.filter(at__date=d).delete()
         for kind, tt in entries:
             at = timezone.make_aware(datetime.combine(d, tt))
-            Punch.objects.create(user=worker, branch=branch, kind=kind, at=at, flagged=False)
+            Punch.objects.create(user=worker, branch=at_branch, kind=kind, at=at, flagged=False)
     n = len(entries)
     return _wback(uid, d, ok=f"Saved {n} entr{'y' if n == 1 else 'ies'} for {nepdate.bs_str(d)}.")
 

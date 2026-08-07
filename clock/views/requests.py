@@ -40,8 +40,10 @@ def _mine(user):
 def request_attendance(request):
     """Worker-facing form to file a request; also lists the worker's own."""
     prof = getattr(request.user, "profile", None)
+    # regular staff can work at any branch, so they must be able to say which
+    branch_options = prof.allowed_branches() if prof and prof.is_multi_branch else []
     if request.method == "POST":
-        ctx = {"mine": _mine(request.user)}
+        ctx = {"mine": _mine(request.user), "branches": branch_options}
         d = post_bs_date(request)
         if d is None:
             ctx["err"] = "Pick a valid date."; return render(request, "clock/request.html", ctx)
@@ -68,13 +70,18 @@ def request_attendance(request):
                           "Head office will review it.")
             return render(request, "clock/request.html", ctx)
 
+        picked = None
+        if branch_options:
+            picked = next((b for b in branch_options
+                           if str(b.id) == request.POST.get("branch")), None)
         AttendanceRequest.objects.create(
-            user=request.user, branch=prof.branch if prof else None, date=d,
+            user=request.user, branch=picked or (prof.branch if prof else None), date=d,
             time_in=t_in, time_out=t_out,
             reason=(request.POST.get("reason") or "").strip()[:200])
         return redirect(f"{reverse('request_attendance')}?{urlencode({'ok': 1})}")
     return render(request, "clock/request.html", {
-        "mine": _mine(request.user), "sent": request.GET.get("ok")})
+        "mine": _mine(request.user), "sent": request.GET.get("ok"),
+        "branches": branch_options})
 
 
 @staff_required
@@ -128,7 +135,8 @@ def request_approve(request, rid):
         ok, msg = apply_manual_day(
             r.user, r.date,
             r.time_in.strftime("%H:%M") if r.time_in else "",
-            r.time_out.strftime("%H:%M") if r.time_out else "")
+            r.time_out.strftime("%H:%M") if r.time_out else "",
+            branch=r.branch)
         if ok:
             r.status = "A"
             r.decided_by = request.user
