@@ -92,7 +92,7 @@ const CSRF="{{ csrf_token }}";
    regular staff) — the page names whichever one they're standing in */
 const FENCES={{ fences|safe }};
 const HOME_ID={{ home_id|default:"null" }};   /* their own branch wins ties */
-const COOLDOWN={{ cooldown }}, REVEAL={{ reveal_ms }};
+const COOLDOWN={{ cooldown }}, REVEAL={{ reveal_ms }}, MAXACC={{ gps_max_acc }};
 let cur=null, isOpen={{ is_open|yesno:"true,false" }}, workedMin={{ worked_min }}, busy=false, coolLeft=0, inside=false, deviceOk=true;
 const $=id=>document.getElementById(id);
 
@@ -189,6 +189,14 @@ function paint(){
   $("verdict").textContent="Branch location not set yet — contact head office";
   refreshButtons();return;
  }
+ /* Too vague to place anybody -- inside or outside would be luck. The server
+    refuses these too, so the button must not promise otherwise. */
+ if(MAXACC && cur.acc>MAXACC){
+  inside=false;
+  $("dist").textContent="\u2014";
+  $("verdict").textContent="Signal too weak to tell where you are \u2014 wait a moment, or step near a window";
+  refreshButtons();return;
+ }
  const {ins,near}=locate();
  inside=!!ins;
  const shown=ins||near;
@@ -225,7 +233,7 @@ async function punch(kind){
  $("status").textContent=base+"…";
  const anim=REVEAL>=600?setInterval(()=>{$("status").textContent=base+"…".repeat(1+(n++%3));},450):null;
  try{
-  const body={kind, lat:cur?cur.lat:null, lon:cur?cur.lon:null, device:DEVICE};
+  const body={kind, lat:cur?cur.lat:null, lon:cur?cur.lon:null, acc:cur?cur.acc:null, device:DEVICE};
   const r=await fetch("{% url 'punch' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":CSRF},body:JSON.stringify(body)});
   const j=await r.json();
   if(!j.ok){                                       // rejected (409/429) — say so right away
@@ -275,7 +283,14 @@ if(cal){cal.onclick=async()=>{
      finger tap -> the "Allow location" button calls getCurrentPosition
    - plain http (no HTTPS): browsers NEVER allow location -> say so
    Punching always stays possible; without location it's just marked ⚠. */
-function gotFix(p){cur={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy};$("locBtn").style.display="none";searching(false);paint();}
+function gotFix(p){
+ const f={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy,t:Date.now()};
+ /* watchPosition STREAMS fixes and a later one is often WORSE than an earlier
+    one, so a good +-8 m reading was being overwritten by a +-50 m one seconds
+    later. Keep the best we have, unless it has aged out. */
+ if(!cur || f.acc<=cur.acc || Date.now()-(cur.t||0)>60000) cur=f;
+ $("locBtn").style.display="none";searching(false);paint();
+}
 function locProblem(msg){
  searching(false);
  inside=false;                       // no trusted fix = no punching

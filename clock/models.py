@@ -71,6 +71,11 @@ class SiteSettings(models.Model):
     setup_credit_min = models.PositiveIntegerField(
         default=0, validators=[MaxValueValidator(240)],
         help_text="Extra paid minutes granted for each worked day. 0 = off.")
+    gps_max_accuracy_m = models.PositiveIntegerField(
+        default=150, validators=[MaxValueValidator(2000)],
+        help_text="Refuse a punch when the phone says its own reading could be out by "
+                  "more than this many metres. Normal indoor drift is 20-70 m, so 150 "
+                  "only stops readings too vague to place anyone. 0 = accept any.")
 
     class Meta:
         verbose_name = "Site settings"
@@ -228,6 +233,10 @@ class Punch(models.Model):
     lat = models.FloatField(null=True, blank=True)
     lon = models.FloatField(null=True, blank=True)
     distance_m = models.FloatField(null=True, blank=True)
+    accuracy_m = models.FloatField(
+        null=True, blank=True, verbose_name="GPS accuracy (m)",
+        help_text="What the phone said its margin of error was for this fix, in metres. "
+                  "Blank on punches head office entered by hand.")
     flagged = models.BooleanField(default=False)
 
     class Meta:

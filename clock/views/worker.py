@@ -58,6 +58,7 @@ def clock(request):
         "is_open": s["open"],
         "cooldown": cfg.punch_gap_sec,
         "reveal_ms": cfg.reveal_ms,
+        "gps_max_acc": cfg.gps_max_accuracy_m,
         "punch_name": prof.punch_name if prof else request.user.username,
         "photo": prof.photo if prof and prof.photo else None,
     })
@@ -174,7 +175,8 @@ def nearest_branch(options, lat, lon, prefer_id=None):
 def punch(request):
     """JSON API: {kind: IN|OUT, lat, lon, device} -> records the punch or 409s."""
     prof = getattr(request.user, "profile", None)
-    gap = SiteSettings.load().punch_gap_sec
+    cfg = SiteSettings.load()
+    gap = cfg.punch_gap_sec
     try:
         data = json.loads(request.body or "{}")
     except json.JSONDecodeError:
@@ -189,6 +191,11 @@ def punch(request):
         lon = float(data["lon"]) if data.get("lon") is not None else None
     except (TypeError, ValueError):
         lat = lon = None
+    try:
+        # the phone's own margin of error for this fix, in metres
+        acc = float(data["acc"]) if data.get("acc") is not None else None
+    except (TypeError, ValueError):
+        acc = None
 
     with transaction.atomic():
         today_qs = Punch.objects.select_for_update().filter(
@@ -224,6 +231,15 @@ def punch(request):
         if lat is None or lon is None:
             return JsonResponse({"ok": False,
                 "error": "Turn on location to check in or out."}, status=403)
+        # Judge the FIX before the position: on a reading this vague, landing
+        # inside the fence is luck, not proof. Only a KNOWN-bad reading is
+        # refused -- a missing acc means an old cached page (this is a PWA),
+        # and locking those workers out on deploy day would be worse.
+        if cfg.gps_max_accuracy_m and acc is not None and acc > cfg.gps_max_accuracy_m:
+            return JsonResponse({"ok": False,
+                "error": f"Your phone isn't sure where you are (\u00b1{round(acc)} m). "
+                         "Wait a few seconds, or step near a window, then try again."},
+                status=403)
         branch, dist = nearest_branch(options, lat, lon, prefer_id=prof.branch_id)
         if branch is None:
             near, near_d = dist
@@ -232,7 +248,8 @@ def punch(request):
                          f"you need to be within {near.radius_m} m. Go inside to check in."},
                 status=403)
         Punch.objects.create(user=request.user, branch=branch, kind=kind,
-                             lat=lat, lon=lon, distance_m=dist, flagged=False)
+                             lat=lat, lon=lon, distance_m=dist, accuracy_m=acc,
+                             flagged=False)
 
     s = day_summary(_today_punches(request.user))
     return JsonResponse({
