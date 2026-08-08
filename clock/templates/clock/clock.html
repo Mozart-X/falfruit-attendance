@@ -104,6 +104,19 @@ function deviceId(){
 }
 const DEVICE=deviceId();
 
+/* The CSRF token is stamped into the page at render, but this page is meant to
+   stay open for a whole shift -- by the time someone taps sign out that stamp
+   can be older than the cookie, and Django answers with a 403. Read the live
+   cookie at the moment of sending and the page heals itself. */
+function csrfToken(){
+ const m=document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+ return m?decodeURIComponent(m[1]):CSRF;
+}
+document.addEventListener("submit",e=>{
+ const f=e.target, i=f&&f.querySelector&&f.querySelector('input[name="csrfmiddlewaretoken"]');
+ if(i) i.value=csrfToken();
+},true);
+
 /* buttons are usable ONLY inside the fence AND on an approved device */
 function refreshButtons(){
  const ok = inside && deviceOk && !busy && coolLeft<=0;
@@ -121,7 +134,7 @@ function showDevState(status){
  }
  refreshButtons();
 }
-fetch("{% url 'device_check' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":CSRF},body:JSON.stringify({device:DEVICE})})
+fetch("{% url 'device_check' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":csrfToken()},body:JSON.stringify({device:DEVICE})})
  .then(r=>r.json()).then(j=>showDevState(j.status)).catch(()=>{});
 
 /* the scary button: only THIS explicit tap sends a registration request */
@@ -131,7 +144,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   if(!confirm("Send a request to head office to register THIS phone as your device? Do this only on your own new phone.")) return;
   b.disabled=true; b.textContent="Sending…";
   try{
-   const r=await fetch("{% url 'device_request' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":CSRF},body:JSON.stringify({device:DEVICE})});
+   const r=await fetch("{% url 'device_request' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":csrfToken()},body:JSON.stringify({device:DEVICE})});
    const j=await r.json();
    if(j.status==="ok"){ showDevState("ok"); }
    else { showDevState("pending"); }
@@ -265,7 +278,7 @@ async function punch(kind){
  const anim=REVEAL>=600?setInterval(()=>{$("status").textContent=base+"…".repeat(1+(n++%3));},450):null;
  try{
   const body={kind, lat:cur?cur.lat:null, lon:cur?cur.lon:null, acc:cur?cur.acc:null, device:DEVICE};
-  const r=await fetch("{% url 'punch' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":CSRF},body:JSON.stringify(body)});
+  const r=await fetch("{% url 'punch' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":csrfToken()},body:JSON.stringify(body)});
   const j=await r.json();
   if(!j.ok){                                       // rejected (409/429) — say so right away
    clearInterval(anim);
@@ -304,7 +317,7 @@ $("outBtn").onclick=()=>punch("OUT");
 const cal=$("calBtn");
 if(cal){cal.onclick=async()=>{
  if(!cur){alert("No GPS yet");return;}
- const r=await fetch("{% url 'calibrate' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":CSRF},body:JSON.stringify({lat:cur.lat,lon:cur.lon})});
+ const r=await fetch("{% url 'calibrate' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":csrfToken()},body:JSON.stringify({lat:cur.lat,lon:cur.lon})});
  const j=await r.json(); if(j.ok){$("calNote").textContent="Calibrated. Reload to apply the new centre.";}
 };}
 
