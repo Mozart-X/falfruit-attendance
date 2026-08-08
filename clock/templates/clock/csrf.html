@@ -12,6 +12,10 @@
  <div class="card">
    <h1>This page was open too long</h1>
    <div class="sub">Nothing was saved. Open a fresh page and try again.</div>
-   <a class="btn" href="{% url 'login' %}">Start again</a>
+   {# Go to home, not login: a failed sign-out means they are still signed in, so
+    a login form is a dead end that looks broken. `home` sends a worker to the
+    punch page and head office to the dashboard, and falls through to login by
+    itself if the session really has gone. The timestamp defeats a cached copy. #}
+   <a class="btn" href="{% url 'home' %}?t={% now 'U' %}">Start again</a>
  </div>
 {% endblock %}
