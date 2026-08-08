@@ -219,9 +219,40 @@ function setBranchLabel(name){
 function setButtons(){ $("inBtn").style.display=isOpen?"none":"block"; $("outBtn").style.display=isOpen?"block":"none"; }
 setButtons();
 
+/* A fix goes cold while the phone sleeps in a pocket: open the app at the
+   branch, lock it, walk home, reopen and tap -- watchPosition may not have
+   caught up, so the old in-branch reading is still sitting in `cur` and the
+   punch would record the branch. Before punching on an aged fix, go get a
+   current one. Forced, not best-of: we asked for this reading on purpose. */
+function freshFix(ms){
+ return new Promise(res=>{
+  if(!navigator.geolocation) return res();
+  navigator.geolocation.getCurrentPosition(
+   p=>{cur={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy,t:Date.now()};paint();res();},
+   ()=>res(), {enableHighAccuracy:true,timeout:ms,maximumAge:0});
+ });
+}
+const STALE_MS=30000;
+function stale(){ return !cur || Date.now()-(cur.t||0)>STALE_MS; }
+
 async function punch(kind){
  if(busy || coolLeft>0 || !inside || !deviceOk) return;   // fence + approved device only
  busy=true; refreshButtons();
+ if(stale()){
+  $("status").style.color="var(--mut)";
+  $("status").textContent="Checking where you are...";
+  await freshFix(10000);
+  if(stale()){
+   $("status").textContent="Couldn't confirm where you are - try again in a moment.";
+   $("status").style.color="var(--warn)";
+   busy=false; refreshButtons(); return;
+  }
+  if(!inside){
+   $("status").textContent="You're not at the branch any more - move closer and try again.";
+   $("status").style.color="var(--warn)";
+   busy=false; refreshButtons(); return;
+  }
+ }
  /* Show "Checking in…" only long enough to register as feedback, then reveal.
     REVEAL comes from Site settings in Django admin (default 400ms) — the old
     hardcoded 5s wait was pure delay, the server had already answered. */

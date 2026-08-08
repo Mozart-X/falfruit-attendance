@@ -30,3 +30,4 @@ Thumbs.db
 .idea/
 .vscode/
 .claude/
+db.sqlite3*
