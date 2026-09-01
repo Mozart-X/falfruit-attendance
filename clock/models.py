@@ -246,6 +246,10 @@ class Punch(models.Model):
             models.Index(fields=["at"]),           # report date-range scans
         ]
 
+    def __str__(self):
+        return (f"{self.display_name} {self.kind} {self.at:%Y-%m-%d %H:%M}"
+                f"{' (flagged)' if self.flagged else ''}")
+
     def save(self, *args, **kwargs):
         # stamp the snapshot once, from whoever the punch belongs to right now
         if self.user_id and not self.worker_name:
@@ -272,7 +276,3 @@ class Punch(models.Model):
             return False
         prof = getattr(self.user, "profile", None)
         return bool(prof and prof.branch_id and prof.branch_id != self.branch_id)
-
-    def __str__(self):
-        return (f"{self.display_name} {self.kind} {self.at:%Y-%m-%d %H:%M}"
-                f"{' (flagged)' if self.flagged else ''}")

@@ -101,14 +101,10 @@ class PunchTests(TestCase):
         self.assertIn("No branch location", r.json()["error"])
         self.assertEqual(Punch.objects.count(), 0)
 
-    def test_calibrate_bad_payload_400(self):
+    def test_calibrate_endpoint_is_gone(self):
+        """GPS 'set to my current spot' was removed — branch coords are admin-only."""
         self.c.force_login(self.admin)
-        r = jpost(self.c, "/clock/calibrate/", {"lat": "junk"})
-        self.assertEqual(r.status_code, 400)
-
-    def test_calibrate_worker_403(self):
-        r = jpost(self.c, "/clock/calibrate/", {"lat": 1.0, "lon": 2.0})
-        self.assertEqual(r.status_code, 403)
+        self.assertEqual(jpost(self.c, "/clock/calibrate/", {"lat": 1.0, "lon": 2.0}).status_code, 404)
 
 
 class HourMathTests(TestCase):
@@ -776,7 +772,7 @@ class RequestValidationTests(TestCase):
         at = timezone.make_aware(timezone.datetime.combine(
             self.day, timezone.datetime.min.time()).replace(hour=9))
         Punch.objects.create(user=self.w, branch=self.b, kind="IN", at=at)
-        r = self._post(time_in="", time_out="17:00")
+        self._post(time_in="", time_out="17:00")
         self.assertEqual(AttendanceRequest.objects.count(), 1)
 
     def test_approval_writes_punches(self):
@@ -893,3 +889,33 @@ class ManualDayBranchTests(TestCase):
         self.prof.save()
         cw = Client(); cw.force_login(self.w)
         self.assertNotContains(cw.get("/clock/request/"), "Which branch were you at?")
+
+
+class RoleSeparationTests(TestCase):
+    """Admin accounts do admin only; staff accounts check in only."""
+    def setUp(self):
+        self.b = Branch.objects.create(name="B", lat=27.685004, lon=85.405372, radius_m=80)
+        self.worker = User.objects.create_user("ram2", password="x")
+        WorkerProfile.objects.create(user=self.worker, branch=self.b)
+        self.admin = User.objects.create_user("boss9", password="x", is_staff=True)
+
+    def test_admin_bounced_off_checkin_pages(self):
+        c = Client(); c.force_login(self.admin)
+        for url in ("/clock/", "/clock/profile/", "/clock/request/"):
+            r = c.get(url)
+            self.assertEqual(r.status_code, 302)
+            self.assertEqual(r.url, reverse("dashboard"))
+
+    def test_admin_cannot_punch_via_api(self):
+        c = Client(); c.force_login(self.admin)
+        r = jpost(c, "/clock/punch/", {"kind": "IN", "lat": 27.685004, "lon": 85.405372, "device": "d"})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(Punch.objects.count(), 0)
+
+    def test_worker_still_reaches_checkin(self):
+        c = Client(); c.force_login(self.worker)
+        self.assertEqual(c.get("/clock/").status_code, 200)
+
+    def test_worker_blocked_from_admin_pages(self):
+        c = Client(); c.force_login(self.worker)
+        self.assertEqual(c.get("/clock/dashboard/").status_code, 403)

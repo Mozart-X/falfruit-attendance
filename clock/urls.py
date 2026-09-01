@@ -6,7 +6,6 @@ urlpatterns = [
     # worker-facing
     path("", views.clock, name="clock"),
     path("punch/", views.punch, name="punch"),
-    path("calibrate/", views.calibrate, name="calibrate"),
     path("request/", views.request_attendance, name="request_attendance"),
     path("profile/", views.profile, name="profile"),
     path("device-check/", views.device_check, name="device_check"),

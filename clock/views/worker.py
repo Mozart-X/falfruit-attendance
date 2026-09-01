@@ -1,4 +1,4 @@
-"""What a worker's phone talks to: the punch page, the punch API, calibrate.
+"""What a worker's phone talks to: the punch page and the punch API.
 
 Security decisions made HERE, not in the browser:
 - HARD geofence: a punch without a verified position inside the branch
@@ -8,6 +8,7 @@ Security decisions made HERE, not in the browser:
 - a second punch inside the configured minimum gap gets 429.
 """
 import json
+import logging
 
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
@@ -20,10 +21,23 @@ from django.views.decorators.http import require_POST
 from ..geo import haversine_m
 from ..hours import day_summary
 from ..models import Punch, SiteSettings
+from ._common import worker_required
+
+logger = logging.getLogger("clock.punch")
 
 
 def _today_punches(user):
     return list(user.punches.filter(at__date=timezone.localdate()))
+
+
+def _no_admin_punch(request):
+    """Admin accounts must never check in. Guard the JSON APIs (a redirect would
+    be silently followed by fetch)."""
+    if request.user.is_staff:
+        return JsonResponse(
+            {"ok": False, "error": "Admin accounts don't check in. Use a staff account."},
+            status=403)
+    return None
 
 
 @login_required
@@ -32,11 +46,12 @@ def home(request):
     return redirect("dashboard" if request.user.is_staff else "clock")
 
 
-@login_required
+@worker_required
 def clock(request):
     """The one page a worker sees: distance, one button, hours so far.
 
-    Same layout for everyone. Regular staff simply get more than one branch in
+    Staff/admin accounts are redirected to their dashboard — the check-in screen
+    is for workers only. Regular workers may get more than one branch in
     `fences`, and the page names whichever one they're standing in.
     """
     prof = getattr(request.user, "profile", None)
@@ -64,7 +79,7 @@ def clock(request):
     })
 
 
-@login_required
+@worker_required
 def profile(request):
     """Worker edits their own nickname and photo (shown on their punch page)."""
     prof = getattr(request.user, "profile", None)
@@ -118,6 +133,9 @@ def _dev(request):
 @require_POST
 def device_check(request):
     """Worker's page asks 'is this device registered?' — no side effects."""
+    blocked = _no_admin_punch(request)
+    if blocked:
+        return blocked
     prof = getattr(request.user, "profile", None)
     if not prof:
         return JsonResponse({"status": "ok"})
@@ -128,6 +146,9 @@ def device_check(request):
 @require_POST
 def device_request(request):
     """Worker explicitly asks head office to register THIS device."""
+    blocked = _no_admin_punch(request)
+    if blocked:
+        return blocked
     prof = getattr(request.user, "profile", None)
     dev = _dev(request)
     if not prof or not dev:
@@ -174,6 +195,9 @@ def nearest_branch(options, lat, lon, prefer_id=None):
 @require_POST
 def punch(request):
     """JSON API: {kind: IN|OUT, lat, lon, device} -> records the punch or 409s."""
+    blocked = _no_admin_punch(request)
+    if blocked:
+        return blocked
     prof = getattr(request.user, "profile", None)
     cfg = SiteSettings.load()
     gap = cfg.punch_gap_sec
@@ -236,6 +260,8 @@ def punch(request):
         # refused -- a missing acc means an old cached page (this is a PWA),
         # and locking those workers out on deploy day would be worse.
         if cfg.gps_max_accuracy_m and acc is not None and acc > cfg.gps_max_accuracy_m:
+            logger.warning("REJECT accuracy: %s %s at (%s,%s) acc=%sm > limit %sm",
+                           request.user.username, kind, lat, lon, round(acc), cfg.gps_max_accuracy_m)
             return JsonResponse({"ok": False,
                 "error": f"Your phone isn't sure where you are (\u00b1{round(acc)} m). "
                          "Wait a few seconds, or step near a window, then try again."},
@@ -243,6 +269,12 @@ def punch(request):
         branch, dist = nearest_branch(options, lat, lon, prefer_id=prof.branch_id)
         if branch is None:
             near, near_d = dist
+            spread = ", ".join(
+                f"{b.name}={round(haversine_m(lat, lon, b.lat, b.lon))}m/r{b.radius_m}"
+                for b in options)
+            logger.warning("REJECT far: %s %s at (%s,%s) acc=%s | %s",
+                           request.user.username, kind, lat, lon,
+                           round(acc) if acc is not None else "?", spread)
             return JsonResponse({"ok": False,
                 "error": f"You're {round(near_d)} m from {near.name} — "
                          f"you need to be within {near.radius_m} m. Go inside to check in."},
@@ -261,22 +293,7 @@ def punch(request):
         "is_open": s["open"],
     })
 
-
-@login_required
-@require_POST
-def calibrate(request):
-    """Staff-only: stand at the branch, tap, its centre becomes your spot."""
-    if not request.user.is_staff:
-        return JsonResponse({"ok": False, "error": "not staff"}, status=403)
-    prof = getattr(request.user, "profile", None)
-    branch = prof.branch if prof else None
-    if not branch:
-        return JsonResponse({"ok": False, "error": "no branch"}, status=400)
-    try:
-        data = json.loads(request.body or "{}")
-        lat = float(data["lat"]); lon = float(data["lon"])
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
-        return JsonResponse({"ok": False, "error": "bad coords"}, status=400)
-    branch.lat = lat; branch.lon = lon
-    branch.save()
-    return JsonResponse({"ok": True, "lat": branch.lat, "lon": branch.lon, "radius": branch.radius_m})
+# Branch coordinates are set ONLY by admin, by typing lat/lon in the admin panel
+# or the Branches page. There is deliberately NO GPS "set to my current spot" —
+# a one-tap button on the phone silently overwrote branches with the wrong
+# location, which is exactly the bug this removes.

@@ -1,0 +1,18 @@
+# /etc/cloudflared/config.yml
+# A NAMED tunnel — permanent hostname, unlike the random trycloudflare URLs.
+# It points the public hostname at nginx on localhost, so /static and /media
+# (photos) are served properly and no VPS port is exposed to the internet.
+#
+# One-time setup (see deploy/README.md):
+#   cloudflared tunnel login
+#   cloudflared tunnel create attendance          # prints a <UUID>, writes a creds json
+#   cloudflared tunnel route dns attendance attendance.falfruitnepal.com
+# then fill the UUID below.
+
+tunnel: REPLACE-WITH-TUNNEL-UUID
+credentials-file: /etc/cloudflared/REPLACE-WITH-TUNNEL-UUID.json
+
+ingress:
+  - hostname: attendance.falfruitnepal.com
+    service: http://localhost:80
+  - service: http_status:404

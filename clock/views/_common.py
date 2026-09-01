@@ -6,6 +6,7 @@ from functools import wraps
 
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponseForbidden
+from django.shortcuts import redirect
 
 from .. import nepdate
 
@@ -17,6 +18,21 @@ def staff_required(view):
     def wrapper(request, *args, **kwargs):
         if not request.user.is_staff:
             return HttpResponseForbidden("Head office only.")
+        return view(request, *args, **kwargs)
+    return wrapper
+
+
+def worker_required(view):
+    """Login + NOT head office. Admins have no business on the check-in screen —
+    they're bounced to their dashboard. Keeps the two roles fully apart: admin
+    accounts do admin, staff accounts check in. (For JSON APIs, check
+    request.user.is_staff inline and return a 403 instead — a redirect would be
+    silently followed by fetch.)"""
+    @wraps(view)
+    @login_required
+    def wrapper(request, *args, **kwargs):
+        if request.user.is_staff:
+            return redirect("dashboard")
         return view(request, *args, **kwargs)
     return wrapper
 

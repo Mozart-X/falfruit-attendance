@@ -9,7 +9,7 @@
 - errors.py   friendly CSRF-failure page
 - _common.py  shared guard/month helpers
 """
-from .worker import home, clock, punch, calibrate, profile, device_check, device_request
+from .worker import home, clock, punch, profile, device_check, device_request
 from .reports import (dashboard, employees, summary, monthly,
                       branches, branch_detail, worker_month)
 from .manage import (worker_day, worker_day_save, worker_edit, worker_reset_password,
@@ -23,7 +23,7 @@ from .pwa import manifest, service_worker
 from .errors import csrf_failure
 
 __all__ = [
-    "home", "clock", "punch", "calibrate", "profile", "device_check", "device_request",
+    "home", "clock", "punch", "profile", "device_check", "device_request",
     "dashboard", "employees", "summary", "monthly",
     "branches", "branch_detail", "worker_month",
     "worker_day", "worker_day_save", "worker_edit", "worker_reset_password",

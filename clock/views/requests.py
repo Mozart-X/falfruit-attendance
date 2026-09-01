@@ -4,7 +4,6 @@ which writes real punches — or rejects. Nothing is auto-trusted.
 """
 from datetime import datetime
 
-from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -14,7 +13,7 @@ from django.views.decorators.http import require_POST
 
 from .. import nepdate
 from ..models import AttendanceRequest, WorkerProfile
-from ._common import staff_required, post_bs_date
+from ._common import staff_required, worker_required, post_bs_date
 from .manage import apply_manual_day
 
 
@@ -36,7 +35,7 @@ def _mine(user):
     return rows
 
 
-@login_required
+@worker_required
 def request_attendance(request):
     """Worker-facing form to file a request; also lists the worker's own."""
     prof = getattr(request.user, "profile", None)

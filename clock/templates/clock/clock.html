@@ -63,10 +63,6 @@
    </div>
    <div class="status" id="status"></div>
    <div class="btns" style="margin-top:10px"><button class="cal" id="locBtn" style="display:none">Turn on location</button></div>
-   {% if request.user.is_staff and branch %}
-   <div class="btns" style="margin-top:10px"><button class="cal" id="calBtn">Set “{{ branch.name }}” to my current spot</button></div>
-   <div class="note" id="calNote">Stand inside the branch, then tap to set its centre.</div>
-   {% endif %}
  </div>
 
  {# ---- hours so far (ticks live while checked in) ---- #}
@@ -313,13 +309,6 @@ async function punch(kind){
 }
 $("inBtn").onclick=()=>punch("IN");
 $("outBtn").onclick=()=>punch("OUT");
-
-const cal=$("calBtn");
-if(cal){cal.onclick=async()=>{
- if(!cur){alert("No GPS yet");return;}
- const r=await fetch("{% url 'calibrate' %}",{method:"POST",headers:{"Content-Type":"application/json","X-CSRFToken":csrfToken()},body:JSON.stringify({lat:cur.lat,lon:cur.lon})});
- const j=await r.json(); if(j.ok){$("calNote").textContent="Calibrated. Reload to apply the new centre.";}
-};}
 
 /* ---- location: handle every phone, old and new ----
    - normal case: watchPosition asks permission and streams the position

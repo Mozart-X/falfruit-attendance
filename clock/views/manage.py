@@ -15,6 +15,7 @@ from django.utils.http import urlencode
 from django.views.decorators.http import require_POST
 
 from .. import nepdate
+from ..audit import record
 from ..models import Branch, WorkerProfile, Punch
 from ._common import staff_required, post_bs_date
 
@@ -242,6 +243,7 @@ def _bback(**msg):
 @require_POST
 def branch_edit(request, bid):
     branch = get_object_or_404(Branch, pk=bid)
+    before = (branch.name, branch.lat, branch.lon, branch.radius_m)
     name = (request.POST.get("name") or "").strip()
     if name:
         branch.name = name
@@ -256,6 +258,10 @@ def branch_edit(request, bid):
     except ValueError:
         pass
     branch.save()
+    after = (branch.name, branch.lat, branch.lon, branch.radius_m)
+    if after != before:
+        record(request.user, branch,
+               f"edited on Branches page: name/lat/lon/radius {before} -> {after}")
     return _bback(ok=f"Saved {branch.name}.")
 
 

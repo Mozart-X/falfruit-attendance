@@ -123,3 +123,28 @@ SESSION_SAVE_EVERY_REQUEST = True
 # Duty length, setup credit, punch gap and the punch reveal delay are NOT here
 # any more: head office edits them in Django admin under "Site settings", which
 # also holds the logos and company name. See clock/models.py:SiteSettings.
+
+# --- logging ---
+# Rejected punches used to vanish (the hard fence returns an error, saves nothing),
+# and branch coordinate changes left no trace. Both now write here, so "why can't
+# they check in" and "who moved the branch" are answerable. Tail logs/clock.log.
+_LOG_DIR = BASE_DIR / "logs"
+_LOG_DIR.mkdir(exist_ok=True)
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"clock": {"format": "{asctime} {levelname} {name}: {message}", "style": "{"}},
+    "handlers": {
+        "clock_file": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": str(_LOG_DIR / "clock.log"),
+            "maxBytes": 2 * 1024 * 1024, "backupCount": 5,
+            "formatter": "clock", "encoding": "utf-8",
+        },
+        "console": {"class": "logging.StreamHandler", "formatter": "clock"},
+    },
+    "loggers": {
+        # clock.punch (rejections) and clock.audit (branch changes)
+        "clock": {"handlers": ["clock_file", "console"], "level": "INFO", "propagate": False},
+    },
+}

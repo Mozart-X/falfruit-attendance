@@ -1,0 +1,23 @@
+# /etc/systemd/system/attendance.service
+# Runs the Django app under gunicorn on a private unix socket. nginx talks to it.
+[Unit]
+Description=Fal Fruit Attendance (gunicorn)
+After=network.target
+
+[Service]
+User=attendance
+Group=www-data
+WorkingDirectory=/srv/attendance
+EnvironmentFile=/srv/attendance/.env
+RuntimeDirectory=attendance
+RuntimeDirectoryMode=0775
+ExecStart=/srv/attendance/.venv/bin/gunicorn \
+    --workers 3 \
+    --timeout 60 \
+    --bind unix:/run/attendance/gunicorn.sock \
+    attendance_trial.wsgi:application
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
