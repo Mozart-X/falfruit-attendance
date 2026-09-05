@@ -689,3 +689,46 @@ class PhoneIsTheIdentifier(TestCase):
                          "branch": self.b.id, "phone": "9800000002"})
         self.assertEqual(r.status_code, 302)
         self.assertEqual(User.objects.get(username="newone").profile.phone, "9800000002")
+
+
+class ExportAlignment(TestCase):
+    """Numbers centred, long ragged text left — the formatting people applied by
+    hand to every sheet before reading it."""
+
+    def setUp(self):
+        self.staff = User.objects.create_user("boss", password="x", is_staff=True)
+        self.c = Client()
+        self.c.force_login(self.staff)
+        self.by, self.bm = today_bs()
+        b = Branch.objects.create(name="Falfruit Balkot", lat=27.7, lon=85.3)
+        u = User.objects.create_user("w", password="x")
+        WorkerProfile.objects.create(user=u, branch=b, full_name="Anisha kumari shrestha",
+                                     phone="9800000001")
+        d = timezone.localdate()
+        Punch.objects.create(user=u, branch=b, kind="IN", at=at_hour(d, 9))
+        Punch.objects.create(user=u, branch=b, kind="OUT", at=at_hour(d, 17))
+
+    def _wb(self):
+        r = self.c.get(f"/clock/export/?y={self.by}&m={self.bm}")
+        self.assertEqual(r.status_code, 200)
+        return load_workbook(BytesIO(r.content))
+
+    def test_number_columns_are_centred(self):
+        ws = self._wb()["Summary"]
+        for col in ("D", "E", "F", "G", "H", "I", "J", "K"):     # Present days .. Issues
+            self.assertEqual(ws[f"{col}4"].alignment.horizontal, "center", col)
+
+    def test_name_and_branch_stay_left(self):
+        ws = self._wb()["Summary"]
+        self.assertEqual(ws["A4"].alignment.horizontal, "left")   # Worker
+        self.assertEqual(ws["C4"].alignment.horizontal, "left")   # Branch
+
+    def test_headers_are_centred_too(self):
+        ws = self._wb()["Summary"]
+        self.assertEqual(ws["D3"].alignment.horizontal, "center")
+
+    def test_daily_detail_keeps_the_punch_blocks_left(self):
+        ws = self._wb()["Daily detail"]
+        self.assertEqual(ws["E2"].alignment.horizontal, "left")   # Check in -> out
+        self.assertEqual(ws["A2"].alignment.horizontal, "left")   # Worker
+        self.assertEqual(ws["F2"].alignment.horizontal, "center") # Hours

@@ -16,7 +16,7 @@ from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 
 from openpyxl import Workbook
-from openpyxl.styles import Font
+from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
 from .. import nepdate
@@ -60,6 +60,24 @@ def _autofit(ws, from_row=1):
         # +3 leaves room for the filter arrow the header row now carries
         width = min(AUTOFIT_MAX, max(AUTOFIT_MIN, longest + 3))
         ws.column_dimensions[get_column_letter(col)].width = width
+
+
+CENTER = Alignment(horizontal="center", vertical="center")
+LEFT = Alignment(horizontal="left", vertical="center")
+
+
+def _align(ws, header_row, left_cols):
+    """Centre every cell except the columns named in `left_cols`.
+
+    Numbers and short counts read better centred, which is how these sheets get
+    formatted by hand every month. Names, branch lists and the in/out blocks
+    stay left — they are long and ragged, and centring them makes each row start
+    in a different place, which is harder to scan down, not easier.
+    """
+    for row in range(header_row, ws.max_row + 1):
+        for col in range(1, ws.max_column + 1):
+            ws.cell(row=row, column=col).alignment = (
+                LEFT if col in left_cols else CENTER)
 
 
 def _hours_num(minutes):
@@ -169,10 +187,14 @@ def export_xlsx(request):
     # anything first.
     ws.freeze_panes = "A4"
     ws.auto_filter.ref = f"A3:{get_column_letter(len(head))}{max(ws.max_row, 4)}"
+    # 1 Worker, 3 Branch stay left: long, ragged text
+    _align(ws, header_row=3, left_cols={1, 3})
     _autofit(ws, from_row=3)
 
     ws2.freeze_panes = "A2"
     ws2.auto_filter.ref = f"A1:{get_column_letter(len(head2))}{max(ws2.max_row, 2)}"
+    # 1 Worker, 4 Branch, 5 Check in -> out stay left
+    _align(ws2, header_row=1, left_cols={1, 4, 5})
     _autofit(ws2, from_row=1)
 
     buf = BytesIO()
