@@ -588,9 +588,10 @@ class ExportTests(TestCase):
         wb = self._workbook(f"/clock/export/?y={self.by}&m={self.bm}")
         ws = wb["Summary"]
         self.assertIn("ram", self._names(ws)); self.assertIn("sita", self._names(ws))
+        # cols: 0 Worker, 1 Phone, 2 Branch, 3 Present days, 4 Hours, 5 Hours (number)
         ram = next(r for r in ws.iter_rows(min_row=4) if r[0].value == "ram")
-        self.assertEqual(ram[3].value, "8h 0m")     # hours text
-        self.assertEqual(ram[4].value, 8.0)         # hours number for salary math
+        self.assertEqual(ram[4].value, "8h 0m")     # hours text
+        self.assertEqual(ram[5].value, 8.0)         # hours number for salary math
         self.assertIn("Daily detail", wb.sheetnames)
 
     def test_export_branch_scope(self):
