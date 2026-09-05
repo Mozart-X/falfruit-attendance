@@ -3,6 +3,11 @@
 
 {% block style %}
  .blocks div{color:var(--mut);font-size:12.5px;line-height:1.5}
+ /* A day with no check-in. Muted on purpose: it is a gap to read against the
+    duty roster, not an accusation — the app cannot tell a rostered day off
+    from a no-show, so it must not look like a red flag. */
+ tr.offday td{background:#fbfcfd;color:var(--mut)}
+ .offtxt{color:var(--mut);font-size:12.5px;font-style:italic}
  tfoot td{border-top:2px solid var(--teal);font-weight:700;background:#f7fafb}
  .totrow2 td{font-weight:400;color:var(--mut);font-size:12px;background:#f7fafb;border:none}
  .fixform{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end}
@@ -34,15 +39,16 @@
        <thead><tr><th>Date</th><th>Branch</th><th>Check in → out</th><th>Hours</th><th>Over / Short</th><th></th></tr></thead>
        <tbody>
        {% for r in rows %}
-         <tr><td>{{ r.date_bs }}</td><td>{{ r.branch }}</td>
-             <td class="blocks">{% for b in r.blocks %}<div>{{ b }}</div>{% endfor %}</td>
+         <tr{% if r.off %} class="offday"{% endif %}><td>{{ r.date_bs }}</td><td>{{ r.branch }}</td>
+             <td class="blocks">{% if r.off %}<span class="offtxt">duty off / absent</span>
+                 {% else %}{% for b in r.blocks %}<div>{{ b }}</div>{% endfor %}{% endif %}</td>
              <td>{{ r.total }}</td>
              <td class="{{ r.diff_cls }}">{{ r.diff }}</td>
              <td>{% if r.flagged %}<span class="flag">⚠</span>{% endif %}
                  {% if r.moved %}<span class="moved" title="Opened and closed the shift at different branches">moved</span>{% endif %}
                  {% if r.missed_out %}<span class="miss">no OUT</span>{% elif r.open %}<span class="open">on duty</span>{% endif %}
                  <a class="editday" href="{% url 'worker_day' worker.id %}?y={{ r.by }}&m={{ r.bm }}&d={{ r.bd }}">edit</a></td></tr>
-       {% empty %}<tr><td colspan="6" class="mut">No attendance in {{ month_name }} {{ year }}.</td></tr>{% endfor %}
+       {% empty %}<tr><td colspan="6" class="mut">Nothing to show for {{ month_name }} {{ year }}.</td></tr>{% endfor %}
        </tbody>
        {% if rows %}
        <tfoot>

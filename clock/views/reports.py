@@ -5,6 +5,7 @@ Plus two flat tables: daily (all workers x days) and monthly (all
 workers rolled up). No pay math here — that's clock/hours.py.
 """
 from collections import defaultdict
+from datetime import timedelta
 
 from django.contrib.auth.models import User
 from django.shortcuts import render, get_object_or_404
@@ -237,15 +238,41 @@ def worker_month(request, uid):
     cfg = SiteSettings.load()
 
     days = group_by_day(worker.punches.filter(at__date__gte=start, at__date__lt=end).select_related("branch"))
+
+    # Every day of the month gets a row, not just the days with punches. A day
+    # with no check-in used to produce no row at all, so it was invisible: you
+    # could only spot it by noticing a date missing from the list. It now reads
+    # "duty off / absent", which is as far as the app can honestly go — the duty
+    # roster lives outside the system, so nothing here can tell a rostered day
+    # off from a no-show. Head office reads it against the roster.
+    #
+    # Display only. These rows are NOT fed into month_totals, so "present days"
+    # and the hour totals below the table are unchanged.
+    today = timezone.localdate()
+    last = min(end - timedelta(days=1), today)      # never mark future days absent
+    join = prof.join_date if prof else None
+
     rows = []
-    for d in sorted(days, reverse=True):
-        plist = days[d]
+    d = last
+    while d >= start:
+        if d < (join or start):                     # before they joined: not their day
+            break
+        plist = days.get(d)
+        by, bm, bd = nepdate.to_bs_parts(d)
+        base = {"by": by, "bm": bm, "bd": bd,
+                "date_bs": f'{d.strftime("%a")} {nepdate.bs_day_month(d)}'}
+        if not plist:
+            rows.append({**base, "off": True, "branch": "—", "blocks": [],
+                         "total": "—", "diff": "", "diff_cls": "", "moved": False,
+                         "worked": "—", "flagged": False, "open": False,
+                         "missed_out": False})
+            d -= timedelta(days=1)
+            continue
         s = day_summary(plist, cfg)
         diff, diff_cls = fmt_diff(s["total_min"], cfg)
-        by, bm, bd = nepdate.to_bs_parts(d)
         rows.append({
-            "diff": diff, "diff_cls": diff_cls, "by": by, "bm": bm, "bd": bd,
-            "date_bs": f'{d.strftime("%a")} {nepdate.bs_day_month(d)}',
+            **base, "off": False,
+            "diff": diff, "diff_cls": diff_cls,
             "branch": ", ".join(sorted({x.branch.name for x in plist if x.branch})) or "-",
             "moved": day_moved(plist),
             "blocks": day_blocks(plist),
@@ -253,6 +280,7 @@ def worker_month(request, uid):
             "flagged": any(x.flagged for x in plist),
             "open": s["open"], "missed_out": s["missed_out"],
         })
+        d -= timedelta(days=1)
 
     join_parts = nepdate.to_bs_parts(prof.join_date) if prof and prof.join_date else None
     t = month_totals(days, cfg)

@@ -500,3 +500,71 @@ class LoginThrottle(TestCase):
             r = Client().post("/login/", {"username": "worker", "password": "rightpass1"},
                               HTTP_CF_CONNECTING_IP="203.0.113.9")
         self.assertEqual(r.status_code, 302)        # fails open
+
+
+class OffDaysAppearOnTheMonthSheet(TestCase):
+    """A day with no check-in used to produce no row at all, so it was invisible
+    — you could only spot it by noticing a date missing from the list."""
+
+    def setUp(self):
+        self.b = Branch.objects.create(name="A", lat=27.7, lon=85.3, radius_m=80)
+        self.u = User.objects.create_user("w", password="x")
+        self.prof = WorkerProfile.objects.create(user=self.u, branch=self.b,
+                                                 full_name="Worker One")
+        self.staff = User.objects.create_user("boss", password="x", is_staff=True)
+        self.c = Client()
+        self.c.force_login(self.staff)
+        self.y, self.m = today_bs()
+
+    def _sheet(self):
+        return self.c.get(f"/clock/worker/{self.u.id}/?y={self.y}&m={self.m}")
+
+    def _worked(self, d):
+        Punch.objects.create(user=self.u, branch=self.b, kind="IN", at=at_hour(d, 9))
+        Punch.objects.create(user=self.u, branch=self.b, kind="OUT", at=at_hour(d, 17))
+
+    def test_a_day_with_no_punches_gets_a_row_saying_duty_off_absent(self):
+        r = self._sheet()
+        off = [x for x in r.context["rows"] if x["off"]]
+        self.assertTrue(off)
+        self.assertContains(r, "duty off / absent")
+
+    def test_a_worked_day_is_not_marked_off(self):
+        today = timezone.localdate()
+        self._worked(today)
+        rows = self._sheet().context["rows"]
+        worked = [x for x in rows if not x["off"]]
+        self.assertEqual(len(worked), 1)
+        self.assertEqual(worked[0]["total"], "8h 0m")
+
+    def test_future_days_of_this_month_are_not_marked_absent(self):
+        """Nobody is absent for a day that has not happened."""
+        today = timezone.localdate()
+        rows = self._sheet().context["rows"]
+        newest = rows[0]
+        from .nepdate import parse_bs
+        self.assertEqual(parse_bs(newest["by"], newest["bm"], newest["bd"]), today)
+
+    def test_days_before_the_join_date_are_not_marked_absent(self):
+        today = timezone.localdate()
+        self.prof.join_date = today
+        self.prof.save()
+        rows = self._sheet().context["rows"]
+        self.assertEqual(len(rows), 1)          # only their first day
+
+    def test_off_rows_do_not_change_the_totals(self):
+        """Display only — 'present days' and the hour totals must not move."""
+        today = timezone.localdate()
+        self._worked(today)
+        ctx = self._sheet().context
+        self.assertEqual(ctx["t_days"], 1)      # one present day, not the whole month
+        self.assertEqual(ctx["t_total"], "8h 0m")
+        self.assertGreater(len([x for x in ctx["rows"] if x["off"]]), 0)
+
+    def test_an_off_day_still_links_to_the_day_editor(self):
+        """The common reason for a gap is a missed punch, so head office needs
+        to be able to open that day and type the times in."""
+        r = self._sheet()
+        off = [x for x in r.context["rows"] if x["off"]][0]
+        self.assertContains(
+            r, f"/clock/worker/{self.u.id}/day/?y={off['by']}&m={off['bm']}&d={off['bd']}")
