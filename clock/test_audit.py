@@ -568,3 +568,51 @@ class OffDaysAppearOnTheMonthSheet(TestCase):
         off = [x for x in r.context["rows"] if x["off"]][0]
         self.assertContains(
             r, f"/clock/worker/{self.u.id}/day/?y={off['by']}&m={off['bm']}&d={off['bd']}")
+
+
+class ExportColumnWidths(TestCase):
+    """The widths were a hand-written tuple that had drifted: Branch was 6
+    characters wide while holding four branch names, and the Summary tuple had
+    10 entries for 11 columns so Issues got none."""
+
+    def setUp(self):
+        self.staff = User.objects.create_user("boss", password="x", is_staff=True)
+        self.c = Client()
+        self.c.force_login(self.staff)
+        self.by, self.bm = today_bs()
+        b1 = Branch.objects.create(name="Falfruit Bhimsengola", lat=27.7, lon=85.3)
+        b2 = Branch.objects.create(name="Falfruit Kanibahal", lat=27.8, lon=85.4)
+        u = User.objects.create_user("isha", password="x")
+        WorkerProfile.objects.create(user=u, branch=b1, full_name="Isha Shrestha",
+                                     staff_type=WorkerProfile.REGULAR)
+        d = timezone.localdate()
+        Punch.objects.create(user=u, branch=b1, kind="IN", at=at_hour(d, 9))
+        Punch.objects.create(user=u, branch=b2, kind="OUT", at=at_hour(d, 17))
+
+    def _summary(self):
+        r = self.c.get(f"/clock/export/?y={self.by}&m={self.bm}")
+        self.assertEqual(r.status_code, 200)
+        return load_workbook(BytesIO(r.content))["Summary"]
+
+    def test_every_column_gets_a_width(self):
+        ws = self._summary()
+        from openpyxl.utils import get_column_letter
+        for col in range(1, ws.max_column + 1):
+            letter = get_column_letter(col)
+            w = ws.column_dimensions[letter].width
+            self.assertTrue(w and w > 0, f"column {letter} has no width")
+
+    def test_the_branch_column_fits_its_longest_value(self):
+        ws = self._summary()
+        longest = max(len(str(c.value)) for c in ws["C"] if c.value)
+        self.assertGreaterEqual(ws.column_dimensions["C"].width, min(longest, 60))
+
+    def test_the_title_row_does_not_stretch_column_a(self):
+        """A1 holds a long banner; measuring it would blow out Emp code."""
+        ws = self._summary()
+        self.assertLess(ws.column_dimensions["A"].width, 30)
+
+    def test_headers_are_frozen_and_filterable(self):
+        ws = self._summary()
+        self.assertEqual(ws.freeze_panes, "A4")
+        self.assertTrue(ws.auto_filter.ref.startswith("A3:"))

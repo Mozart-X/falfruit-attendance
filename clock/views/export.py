@@ -34,6 +34,34 @@ def _int_or_404(v):
         raise Http404("No such record.")
 
 
+# Roughly what Excel does when you double-click a column border, which is what
+# people did to every sheet before opening it. The widths used to be a hand-
+# written tuple, and it had drifted badly: Branch was 6 characters wide while
+# holding "Falfruit Balkot, Falfruit Bansbari, Falfruit Bhimsengola, Falfruit
+# Kanibahal", and the Summary tuple had 10 entries for 11 columns, so Issues
+# got no width at all. Measuring the actual content cannot drift.
+AUTOFIT_MIN, AUTOFIT_MAX = 9, 60
+
+
+def _autofit(ws, from_row=1):
+    """Size every column to its longest cell, within sane bounds.
+
+    Starts below any title row: the Summary sheet's A1 holds a long banner that
+    would otherwise stretch the Emp code column across the screen.
+    """
+    for col in range(1, ws.max_column + 1):
+        longest = 0
+        for row in range(from_row, ws.max_row + 1):
+            v = ws.cell(row=row, column=col).value
+            if v is None:
+                continue
+            # a cell can hold several lines; the widest one decides
+            longest = max(longest, max(len(part) for part in str(v).split("\n")))
+        # +3 leaves room for the filter arrow the header row now carries
+        width = min(AUTOFIT_MAX, max(AUTOFIT_MIN, longest + 3))
+        ws.column_dimensions[get_column_letter(col)].width = width
+
+
 def _hours_num(minutes):
     return round(minutes / 60.0, 2)
 
@@ -130,10 +158,16 @@ def export_xlsx(request):
     for row in detail_rows:
         ws2.append(row)
 
-    for sheet, widths in ((ws, (14, 20, 6, 10, 14, 10, 12, 10, 14, 18)),
-                          (ws2, (14, 16, 11, 18, 40, 10, 14, 12, 16))):
-        for i, w in enumerate(widths, start=1):
-            sheet.column_dimensions[get_column_letter(i)].width = w
+    # Summary: freeze under the header row so the column names stay put, and
+    # give the header a filter so payroll can sort by hours without selecting
+    # anything first.
+    ws.freeze_panes = "A4"
+    ws.auto_filter.ref = f"A3:{get_column_letter(len(head))}{max(ws.max_row, 4)}"
+    _autofit(ws, from_row=3)
+
+    ws2.freeze_panes = "A2"
+    ws2.auto_filter.ref = f"A1:{get_column_letter(len(head2))}{max(ws2.max_row, 2)}"
+    _autofit(ws2, from_row=1)
 
     buf = BytesIO()
     wb.save(buf)
