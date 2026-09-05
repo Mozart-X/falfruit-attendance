@@ -23,7 +23,14 @@
 set -eu
 
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-DEST="${ATTENDANCE_BACKUP_DIR:-${HOME}/backups/attendance}"
+
+# Destination follows whoever OWNS the app, not whoever runs the script. From
+# /etc/cron.daily this runs as root, and defaulting to $HOME would quietly put
+# every nightly backup in /root/backups — root-owned, and nowhere near the
+# ~/backups the person who set it up had checked by hand.
+OWNER="$(stat -c '%U' "$APP_DIR" 2>/dev/null || echo "")"
+OWNER_HOME="$(getent passwd "$OWNER" 2>/dev/null | cut -d: -f6)"
+DEST="${ATTENDANCE_BACKUP_DIR:-${OWNER_HOME:-$HOME}/backups/attendance}"
 KEEP_DAYS="${ATTENDANCE_BACKUP_KEEP_DAYS:-30}"
 STAMP="$(date +%F-%H%M)"
 OUT="${DEST}/${STAMP}"
@@ -60,5 +67,12 @@ EOF
 )"
 
 find "$DEST" -maxdepth 1 -type d -name '20*' -mtime "+${KEEP_DAYS}" -exec rm -rf {} + 2>/dev/null || true
+
+# Root's nightly run would otherwise leave backups the app owner cannot read,
+# including the .env copy. Hand them back, and keep them off other accounts.
+if [ -n "$OWNER" ] && [ "$(id -u)" = "0" ]; then
+    chown -R "$OWNER" "$DEST" 2>/dev/null || true
+fi
+chmod -R go-rwx "$DEST" 2>/dev/null || true
 
 echo "backup ok: $OUT  (${ROWS} punches, $(du -sh "$OUT" | cut -f1))"
