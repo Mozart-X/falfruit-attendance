@@ -51,7 +51,7 @@ class CrashRegressions(TestCase):
         r = self.c.get(f"/clock/export/?y={self.by}&m={self.bm}")
         self.assertEqual(r.status_code, 200)
         ws = load_workbook(BytesIO(r.content))["Summary"]
-        rows = [row[1].value for row in ws.iter_rows(min_row=4)]
+        rows = [row[0].value for row in ws.iter_rows(min_row=4)]
         self.assertIn("Gone Person", rows)       # frozen name, still in payroll
 
     def test_two_deleted_workers_stay_separate_in_the_export(self):
@@ -65,7 +65,7 @@ class CrashRegressions(TestCase):
 
         r = self.c.get(f"/clock/export/?y={self.by}&m={self.bm}")
         ws = load_workbook(BytesIO(r.content))["Summary"]
-        names = [row[1].value for row in ws.iter_rows(min_row=4) if row[1].value]
+        names = [row[0].value for row in ws.iter_rows(min_row=4) if row[0].value]
         self.assertEqual(sorted(names), ["First Gone", "Second Gone"])
 
     def test_export_junk_id_is_404_not_500(self):
@@ -604,8 +604,8 @@ class ExportColumnWidths(TestCase):
 
     def test_the_branch_column_fits_its_longest_value(self):
         ws = self._summary()
-        longest = max(len(str(c.value)) for c in ws["C"] if c.value)
-        self.assertGreaterEqual(ws.column_dimensions["C"].width, min(longest, 60))
+        longest = max(len(str(c.value)) for c in ws["B"] if c.value)   # B = Branch
+        self.assertGreaterEqual(ws.column_dimensions["B"].width, min(longest, 60))
 
     def test_the_title_row_does_not_stretch_column_a(self):
         """A1 holds a long banner; measuring it would blow out Emp code."""

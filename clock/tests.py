@@ -582,15 +582,15 @@ class ExportTests(TestCase):
         return load_workbook(BytesIO(r.content))
 
     def _names(self, ws):
-        return [row[1].value for row in ws.iter_rows(min_row=4)]   # col 1 = Worker (col 0 = Emp code)
+        return [row[0].value for row in ws.iter_rows(min_row=4)]   # col 0 = Worker
 
     def test_export_all(self):
         wb = self._workbook(f"/clock/export/?y={self.by}&m={self.bm}")
         ws = wb["Summary"]
         self.assertIn("ram", self._names(ws)); self.assertIn("sita", self._names(ws))
-        ram = next(r for r in ws.iter_rows(min_row=4) if r[1].value == "ram")
-        self.assertEqual(ram[4].value, "8h 0m")     # hours text
-        self.assertEqual(ram[5].value, 8.0)         # hours number for salary math
+        ram = next(r for r in ws.iter_rows(min_row=4) if r[0].value == "ram")
+        self.assertEqual(ram[3].value, "8h 0m")     # hours text
+        self.assertEqual(ram[4].value, 8.0)         # hours number for salary math
         self.assertIn("Daily detail", wb.sheetnames)
 
     def test_export_branch_scope(self):

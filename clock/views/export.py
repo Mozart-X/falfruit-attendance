@@ -47,7 +47,7 @@ def _autofit(ws, from_row=1):
     """Size every column to its longest cell, within sane bounds.
 
     Starts below any title row: the Summary sheet's A1 holds a long banner that
-    would otherwise stretch the Emp code column across the screen.
+    would otherwise stretch the first column across the screen.
     """
     for col in range(1, ws.max_column + 1):
         longest = 0
@@ -105,8 +105,12 @@ def export_xlsx(request):
     ws.append([f"Attendance — {nepdate.month_name(m)} {y}", "", f"scope: {scope}"])
     ws["A1"].font = bold
     ws.append([])
-    head = ["Emp code", "Worker", "Branch", "Present days", "Hours", "Hours (number)",
-             "Overtime", "OT (number)", "Undertime", "Under (number)", "Issues"]
+    # No "Emp code" column. Nobody fills it in, so it was a blank first column on
+    # every payroll sheet. The field is still on WorkerProfile and still frozen
+    # onto each punch as worker_code, so adding the column back is one line if
+    # payroll ever keys on a code.
+    head = ["Worker", "Branch", "Present days", "Hours", "Hours (number)",
+            "Overtime", "OT (number)", "Undertime", "Under (number)", "Issues"]
     ws.append(head)
     for c in range(1, len(head) + 1):
         ws.cell(row=3, column=c).font = bold
@@ -121,14 +125,11 @@ def export_xlsx(request):
 
     for key in sorted(by_user, key=sort_key):
         punches = by_user[key]
-        user = punches[0].user                     # None once the account is gone
-        prof = getattr(user, "profile", None) if user else None
         name = punches[0].display_name
-        code = (prof.emp_code if prof and prof.emp_code else punches[0].worker_code or "")
         days = group_by_day(punches)
         t = month_totals(days, cfg)
         ws.append([
-            code, name, ", ".join(sorted(t["branches"])) or "-", t["days"],
+            name, ", ".join(sorted(t["branches"])) or "-", t["days"],
             fmt_min(t["total"]), _hours_num(t["total"]),
             fmt_min(t["ot"]), _hours_num(t["ot"]),
             fmt_min(t["under"]), _hours_num(t["under"]),
