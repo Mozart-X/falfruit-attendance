@@ -1,8 +1,16 @@
-Django>=6.0
-whitenoise>=6.8
-waitress>=3.0          # Windows dev server; on Linux use gunicorn instead
-gunicorn>=22.0 ; sys_platform != "win32"
-nepali-datetime>=1.0.8
-openpyxl>=3.1          # Excel export
-Pillow>=10.0           # staff photo uploads (ImageField)
-
+# Upper bounds are deliberate. Every one of these was unbounded, so a rebuild
+# in a few years would pull the next major version and its removals. That is
+# not hypothetical here: Django 6 deleted LogEntry.objects.log_action(), which
+# silently killed the branch-change audit trail — the failure was swallowed by
+# an except and nobody knew until it was needed.
+#
+# Raising a ceiling is a deliberate act: bump it, run `python manage.py test`,
+# read that project's release notes for removals. Never widen one to make an
+# install succeed.
+Django>=6.0,<7.0
+whitenoise>=6.8,<7.0
+waitress>=3.0,<4.0          # Windows dev server; on Linux use gunicorn instead
+gunicorn>=22.0,<24.0 ; sys_platform != "win32"
+nepali-datetime>=1.0.8,<2.0 # the whole BS calendar; see clock/nepdate.py
+openpyxl>=3.1,<4.0          # Excel export
+Pillow>=10.0,<14.0          # staff photo uploads (ImageField)

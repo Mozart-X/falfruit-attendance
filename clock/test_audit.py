@@ -732,3 +732,54 @@ class ExportAlignment(TestCase):
         self.assertEqual(ws["E2"].alignment.horizontal, "left")   # Check in -> out
         self.assertEqual(ws["A2"].alignment.horizontal, "left")   # Worker
         self.assertEqual(ws["F2"].alignment.horizontal, "center") # Hours
+
+
+class LongHorizon(TestCase):
+    """Things that do not break today but break on a multi-year view."""
+
+    def test_the_bs_calendar_has_years_of_headroom_left(self):
+        """An early warning, not a correctness check.
+
+        The BS range comes from nepali-datetime. When the app reaches that
+        ceiling it does not crash — month_params() clamps every out-of-range
+        month back to the current one, so reports would quietly show the wrong
+        period. This starts failing FIVE YEARS before that, while upgrading the
+        library is still a calm afternoon's work.
+
+        If this fails: upgrade nepali-datetime (raising the ceiling in
+        requirements.txt), re-run the suite, and the range extends by itself —
+        nepdate derives it rather than hardcoding it.
+        """
+        import nepali_datetime as nd
+        from .nepdate import YEAR_MAX
+        headroom = YEAR_MAX - nd.date.today().year
+        self.assertGreater(
+            headroom, 5,
+            f"only {headroom} BS years left before the date range runs out "
+            f"(ceiling {YEAR_MAX}). Upgrade nepali-datetime.")
+
+    def test_the_calendar_range_is_derived_not_hardcoded(self):
+        """Upgrading the library must extend the app without a code edit."""
+        from .nepdate import YEAR_MAX, month_range_ad
+        month_range_ad(YEAR_MAX, 12)                    # the ceiling itself works
+        with self.assertRaises(Exception):
+            month_range_ad(YEAR_MAX + 1, 12)            # and is genuinely the limit
+
+    def test_every_dependency_has_an_upper_bound(self):
+        """An unbounded requirement is how Django 6 removed log_action() and
+        silently killed the audit trail. A rebuild years from now must not pull
+        the next major version by surprise."""
+        import re
+        from pathlib import Path
+        from django.conf import settings
+        req = Path(settings.BASE_DIR) / "requirements.txt"
+        unbounded = []
+        for line in req.read_text(encoding="utf-8").splitlines():
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            name = re.split(r"[<>=;\s]", line, 1)[0]
+            if "<" not in line:
+                unbounded.append(name)
+        self.assertEqual(unbounded, [],
+                         f"no upper bound on: {', '.join(unbounded)}")

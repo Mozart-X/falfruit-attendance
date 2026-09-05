@@ -11,10 +11,43 @@ import nepali_datetime
 MONTHS = ["Baishakh", "Jestha", "Asar", "Shrawan", "Bhadra", "Asoj",
           "Kartik", "Mangsir", "Poush", "Magh", "Falgun", "Chaitra"]
 
-# nepali_datetime supports BS 1976..2100; stay one year inside for next-month math
-YEAR_MIN, YEAR_MAX = 1977, 2099
-# range offered in the on-screen date picker (past join dates .. near future)
-PICK_MIN, PICK_MAX = 2070, 2099
+def _supported_range():
+    """The BS years this build can actually convert, asked of the library.
+
+    These were hardcoded to 1977..2099, which is what nepali_datetime happened
+    to support when it was written. Hardcoding means a library upgrade that adds
+    years does nothing until somebody remembers to edit this file — and when the
+    ceiling is finally reached the app does not fail, it silently clamps every
+    date to the last supported month, which is worse.
+
+    Asking the library instead means upgrading it is the whole fix. The ceiling
+    is one year below what can be constructed, because month_range_ad() needs
+    the FOLLOWING year to work out where a month ends.
+    """
+    lo = 1976
+    while lo < 2000:
+        try:
+            nepali_datetime.date(lo, 1, 1).to_datetime_date()
+            break
+        except Exception:
+            lo += 1
+    hi = lo
+    while hi < 2400:
+        try:
+            nepali_datetime.date(hi + 1, 1, 1).to_datetime_date()
+        except Exception:
+            break
+        hi += 1
+    # hi is the highest year that can be CONSTRUCTED; the usable ceiling is one
+    # below it, because month_range_ad(y, 12) has to build (y + 1, 1, 1) to find
+    # where Chaitra ends.
+    return lo + 1, hi - 1
+
+
+YEAR_MIN, YEAR_MAX = _supported_range()
+# Range offered in the on-screen date picker: far enough back for old join
+# dates, up to whatever the library can still convert.
+PICK_MIN, PICK_MAX = 2070, YEAR_MAX
 
 
 def today_bs():
