@@ -1,8 +1,12 @@
 # Deploying Fal Fruit Attendance on the VPS
 
 Runs as its own service beside `falfruitnepal.com` on the same Ubuntu box.
-Stack: **gunicorn** (app) → **nginx** (static/media + proxy) → **named Cloudflare
+Stack: **gunicorn** (app) → **nginx** (static + branding + proxy) → **named Cloudflare
 tunnel** (permanent HTTPS hostname, no open ports). SQLite, so no database server.
+
+nginx serves `/static/` and `/media/branding/` from disk. It deliberately does
+**not** serve `/media/staff_photos/` — those go through Django so that signing in
+is required to view them. Do not add a blanket `location /media/` block back.
 
 Assumes: Ubuntu 24.04, app at `/srv/attendance`, hostname `attendance.falfruitnepal.com`.
 Change paths/names to taste.

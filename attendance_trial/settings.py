@@ -12,7 +12,13 @@ SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", _DEV_SECRET)
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
 if not DEBUG and SECRET_KEY == _DEV_SECRET:
     raise ImproperlyConfigured("Production needs DJANGO_SECRET_KEY set (see README).")
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "*").split(",") if h.strip()]
+_HOSTS_ENV = os.environ.get("DJANGO_ALLOWED_HOSTS", "").strip()
+if not DEBUG and not _HOSTS_ENV:
+    # Same reasoning as SECRET_KEY above: silently falling back to "*" in
+    # production accepts any Host header, which is what makes cache poisoning
+    # and password-reset host spoofing possible. Fail loudly at boot instead.
+    raise ImproperlyConfigured("Production needs DJANGO_ALLOWED_HOSTS set (see README).")
+ALLOWED_HOSTS = [h.strip() for h in (_HOSTS_ENV or "*").split(",") if h.strip()]
 CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
 
 # Quick-share tunnels hand out a RANDOM https://xxxx.trycloudflare.com host that
@@ -23,12 +29,17 @@ CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get("DJANGO_CSRF_TRUSTED_O
 # request before it ever checks the token.
 # Only a leading "*." is a valid wildcard here, and plain-http LAN access needs
 # no entry at all — Django skips the origin check for non-HTTPS requests.
-CSRF_TRUSTED_ORIGINS += [
-    "https://*.trycloudflare.com",
-    "https://*.ngrok-free.app",
-    "https://*.ngrok.io",
-    "https://*.loca.lt",
-]
+#
+# DEBUG only. These are demo-tunnel conveniences, and a real deployment has a
+# real hostname; leaving them on in production trusted every origin under four
+# domains that anyone can get a subdomain of, for nothing in return.
+if DEBUG:
+    CSRF_TRUSTED_ORIGINS += [
+        "https://*.trycloudflare.com",
+        "https://*.ngrok-free.app",
+        "https://*.ngrok.io",
+        "https://*.loca.lt",
+    ]
 
 # trust the tunnel/proxy's X-Forwarded-Proto so https is detected correctly
 # (harmless locally — the header simply isn't there); without this, login

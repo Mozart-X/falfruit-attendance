@@ -84,19 +84,30 @@ def summary(request):
     cfg = SiteSettings.load()
     since = timezone.localdate() - timedelta(days=SUMMARY_DAYS)
     groups = defaultdict(list)
-    # group by display_name, not p.user.username: a deleted account leaves
-    # user=None on its punches and dereferencing it here used to 500 the page
+    # Key on user_id, not on the displayed name: two workers who share a name
+    # (common here — "Ram Bahadur" twice) used to merge into ONE row, so one of
+    # them vanished from the day and the other showed a doubled shift. A deleted
+    # account has user_id=None, so those fall back to the frozen name to stay
+    # apart from each other, and dereferencing p.user is avoided either way.
     for p in Punch.objects.filter(at__date__gte=since).select_related("user__profile", "branch"):
-        groups[(timezone.localtime(p.at).date(), p.display_name)].append(p)
+        key = (timezone.localtime(p.at).date(),
+               p.user_id or 0, p.worker_name if p.user_id is None else "")
+        groups[key].append(p)
     rows = []
-    for (d, u), plist in sorted(groups.items(), reverse=True):
+    # newest day first, then by name within the day — keying on the id above
+    # would otherwise have ordered each day by user id, which reads as random
+    def order(item):
+        (d, _uid, _frozen), plist = item
+        return (-d.toordinal(), plist[0].display_name.lower())
+
+    for (d, _uid, _frozen), plist in sorted(groups.items(), key=order):
         s = day_summary(plist, cfg)
         by, bm = nepdate.bs_year_month(d)
         diff, diff_cls = fmt_diff(s["total_min"], cfg)
         rows.append({
             "date_bs": nepdate.bs_str(d), "y": by, "m": bm,
             "diff": diff, "diff_cls": diff_cls,
-            "worker": u, "worker_id": plist[0].user_id,
+            "worker": plist[0].display_name, "worker_id": plist[0].user_id,
             "branch": ", ".join(sorted({x.branch.name for x in plist if x.branch})) or "-",
             "moved": day_moved(plist),
             "worked": fmt_min(s["worked_min"]),

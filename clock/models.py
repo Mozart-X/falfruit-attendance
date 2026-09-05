@@ -1,7 +1,12 @@
-from django.core.validators import MinValueValidator, MaxValueValidator
+import re
+
+from django.core.validators import (MaxValueValidator, MinValueValidator,
+                                    RegexValidator)
 from django.db import models
 from django.contrib.auth.models import User
 from django.utils import timezone
+
+ACCENT_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 
 
 def _brand_ext(filename):
@@ -54,6 +59,9 @@ class SiteSettings(models.Model):
 
     accent = models.CharField(
         max_length=7, default="#17a2b8",
+        validators=[RegexValidator(
+            r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+            "Use a hex colour like #17a2b8 (or the 3-digit short form, #1ab).")],
         help_text="Main colour for buttons and panel headers, as a hex code like #17a2b8.")
 
     # --- attendance policy (was hardcoded in settings.py) ---
@@ -113,6 +121,19 @@ class SiteSettings(models.Model):
     def initials(self):
         parts = [w for w in self.company_name.split() if w]
         return "".join(w[0] for w in parts[:2]).upper() or "FF"
+
+    @property
+    def accent_css(self):
+        """The accent, guaranteed safe to drop into a stylesheet.
+
+        Templates interpolate this straight into a CSS custom property. The
+        validator above stops a bad value being SAVED, but it only runs in admin
+        forms, and a row written before the validator existed is still in the
+        database — so the value is checked again at render. Anything that is not
+        a plain hex colour falls back to the default instead of escaping the
+        declaration and rewriting the rest of the page's CSS.
+        """
+        return self.accent if ACCENT_RE.match(self.accent or "") else "#17a2b8"
 
 
 class Branch(models.Model):

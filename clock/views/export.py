@@ -7,11 +7,12 @@ Workbook layout:
                  decimals so salary = hours * rate works in Excel.
 - "Daily detail" one row per worker per day with the in->out punches.
 """
+import re
 from collections import defaultdict
 from io import BytesIO
 
 from django.contrib.auth.models import User
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 
 from openpyxl import Workbook
@@ -20,8 +21,17 @@ from openpyxl.utils import get_column_letter
 
 from .. import nepdate
 from ..hours import day_summary, day_blocks, fmt_min, fmt_diff, group_by_day, month_totals
-from ..models import Punch, Branch
+from ..models import Punch, Branch, SiteSettings
 from ._common import staff_required, month_params
+
+
+def _int_or_404(v):
+    """?worker=abc used to reach the ORM and 500 with a ValueError. A junk id is
+    a missing record, not a server fault."""
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        raise Http404("No such record.")
 
 
 def _hours_num(minutes):
@@ -43,17 +53,21 @@ def export_xlsx(request):
 
     scope = "all-branches"
     if request.GET.get("worker"):
-        u = get_object_or_404(User, pk=request.GET["worker"])
+        u = get_object_or_404(User, pk=_int_or_404(request.GET["worker"]))
         qs = qs.filter(user=u)
         scope = u.username
     elif request.GET.get("branch"):
-        b = get_object_or_404(Branch, pk=request.GET["branch"])
+        b = get_object_or_404(Branch, pk=_int_or_404(request.GET["branch"]))
         qs = qs.filter(user__profile__branch=b)
         scope = b.name
 
+    # Key on user_id, never on the User object: a deleted account leaves
+    # user=None on its punches, and every such row collapsing into one None key
+    # used to blow the whole export up on `u.username`. Deleted workers are kept
+    # apart by the name frozen onto each punch.
     by_user = defaultdict(list)
     for p in qs.select_related("user__profile"):
-        by_user[p.user].append(p)
+        by_user[(p.user_id, p.worker_name if p.user_id is None else "")].append(p)
 
     wb = Workbook()
     bold = Font(bold=True)
@@ -70,12 +84,21 @@ def export_xlsx(request):
         ws.cell(row=3, column=c).font = bold
 
     detail_rows = []
-    for user in sorted(by_user, key=lambda u: u.username):
-        prof = getattr(user, "profile", None)
-        name = prof.name if prof else user.username
-        code = prof.emp_code if prof and prof.emp_code else ""
-        days = group_by_day(by_user[user])
-        t = month_totals(days)
+    # one settings read for the whole workbook instead of one per day per worker
+    cfg = SiteSettings.load()
+
+    def sort_key(key):
+        first = by_user[key][0]
+        return (key[0] is None, first.display_name.lower())
+
+    for key in sorted(by_user, key=sort_key):
+        punches = by_user[key]
+        user = punches[0].user                     # None once the account is gone
+        prof = getattr(user, "profile", None) if user else None
+        name = punches[0].display_name
+        code = (prof.emp_code if prof and prof.emp_code else punches[0].worker_code or "")
+        days = group_by_day(punches)
+        t = month_totals(days, cfg)
         ws.append([
             code, name, ", ".join(sorted(t["branches"])) or "-", t["days"],
             fmt_min(t["total"]), _hours_num(t["total"]),
@@ -85,8 +108,8 @@ def export_xlsx(request):
         ])
         for d in sorted(days):
             plist = days[d]
-            s = day_summary(plist)
-            diff, _cls = fmt_diff(s["total_min"])
+            s = day_summary(plist, cfg)
+            diff, _cls = fmt_diff(s["total_min"], cfg)
             issues = []
             if any(x.flagged for x in plist): issues.append("flagged")
             if s["missed_out"]: issues.append("no-OUT")
@@ -117,5 +140,7 @@ def export_xlsx(request):
     resp = HttpResponse(
         buf.getvalue(),
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    resp["Content-Disposition"] = f'attachment; filename="attendance-{y}-{nepdate.month_name(m)}-{scope}.xlsx"'
+    safe_scope = re.sub(r'[^A-Za-z0-9._-]+', "-", scope).strip("-") or "export"
+    resp["Content-Disposition"] = (
+        f'attachment; filename="attendance-{y}-{nepdate.month_name(m)}-{safe_scope}.xlsx"')
     return resp

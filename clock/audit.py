@@ -10,7 +10,6 @@ branch by accident has been removed — coordinates are typed by admin only.)
 import logging
 
 from django.contrib.admin.models import CHANGE, LogEntry
-from django.contrib.contenttypes.models import ContentType
 
 logger = logging.getLogger("clock.audit")
 
@@ -20,13 +19,17 @@ def record(user, obj, message):
     who = getattr(user, "username", "?")
     logger.info("%s #%s changed by %s: %s", type(obj).__name__, obj.pk, who, message)
     try:
-        LogEntry.objects.log_action(
-            user_id=user.pk,
-            content_type_id=ContentType.objects.get_for_model(type(obj)).pk,
-            object_id=obj.pk,
-            object_repr=str(obj)[:200],
-            action_flag=CHANGE,
+        # Django 6 removed the old per-object log_action() in favour of
+        # log_actions(), which takes a queryset. Passing a single object needs
+        # single_object=True. The previous call raised AttributeError on every
+        # edit and the except below swallowed it, so /admin/ history and
+        # `manage.py geofence_report` showed nothing for years' worth of edits.
+        LogEntry.objects.log_actions(
+            user.pk,
+            type(obj)._default_manager.filter(pk=obj.pk),
+            CHANGE,
             change_message=message,
+            single_object=True,
         )
     except Exception:                       # logging must never break the request
         logger.exception("could not write admin LogEntry for %s #%s", type(obj).__name__, obj.pk)

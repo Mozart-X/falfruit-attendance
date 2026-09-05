@@ -7,6 +7,7 @@
 - export.py   Excel export
 - pwa.py      manifest + service worker
 - errors.py   friendly CSRF-failure page
+- auth.py     sign-in page (re-brands the context Django overwrites)
 - _common.py  shared guard/month helpers
 """
 from .worker import home, clock, punch, profile, device_check, device_request
@@ -21,6 +22,7 @@ from .requests import (request_attendance, requests_list,
 from .export import export_xlsx
 from .pwa import manifest, service_worker
 from .errors import csrf_failure
+from .auth import BrandedLoginView
 
 __all__ = [
     "home", "clock", "punch", "profile", "device_check", "device_request",
@@ -32,4 +34,5 @@ __all__ = [
     "request_attendance", "requests_list", "request_approve", "request_reject",
     "device_approve", "device_reject",
     "export_xlsx", "manifest", "service_worker", "csrf_failure",
+    "BrandedLoginView",
 ]

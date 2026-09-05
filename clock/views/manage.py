@@ -20,6 +20,30 @@ from ..models import Branch, WorkerProfile, Punch
 from ._common import staff_required, post_bs_date
 
 
+def _field(request, name, model, field, default=""):
+    """One POSTed text field, trimmed to what the column can actually hold.
+
+    SQLite does not enforce max_length, so an over-long name was stored intact
+    here and would only blow up on a real database — or silently corrupt an
+    export. Trim to the model's own limit rather than a number repeated by hand.
+    """
+    value = (request.POST.get(name) or default).strip()
+    return value[:model._meta.get_field(field).max_length]
+
+
+def _branch_from_post(value):
+    """A branch id from a form field, or None.
+
+    `.filter(pk="abc")` raises ValueError rather than matching nothing, so a
+    hand-edited form used to 500 the page instead of just leaving the branch
+    unset.
+    """
+    try:
+        return Branch.objects.filter(pk=int(value)).first()
+    except (TypeError, ValueError):
+        return None
+
+
 def _wback(uid, d=None, **msg):
     """Back to the worker sheet, landing on the BS month of the edited day."""
     if d is not None:
@@ -174,14 +198,22 @@ def worker_day_save(request, uid):
         return _dayback(uid, d, err="Times must look like 2:30 PM.")
     entries.sort(key=lambda e: e[1])
 
-    # Read the day's real branch BEFORE deleting, so correcting a time doesn't
-    # silently relocate the day to the worker's home branch.
-    at_branch = day_branch(worker, d)
+    # Read the day's real branches BEFORE deleting, so correcting a time doesn't
+    # silently relocate the day. Taking ONE branch for the whole day was still
+    # wrong for a shift that moved: a worker who opened at Home and closed at
+    # Other had both halves rewritten to Home the first time anyone fixed a
+    # typo, and the move disappeared from the reports. Keep each punch's own
+    # branch, matched by position in the day, and fall back to the day's branch
+    # for any row the editor added.
+    existing = list(worker.punches.filter(at__date=d).order_by("at"))
+    fallback = day_branch(worker, d)
     with transaction.atomic():
         worker.punches.filter(at__date=d).delete()
-        for kind, tt in entries:
+        for i, (kind, tt) in enumerate(entries):
             at = timezone.make_aware(datetime.combine(d, tt))
-            Punch.objects.create(user=worker, branch=at_branch, kind=kind, at=at, flagged=False)
+            was = existing[i].branch if i < len(existing) else None
+            Punch.objects.create(user=worker, branch=was or fallback,
+                                 kind=kind, at=at, flagged=False)
     n = len(entries)
     return _wback(uid, d, ok=f"Saved {n} entr{'y' if n == 1 else 'ies'} for {nepdate.bs_str(d)}.")
 
@@ -195,10 +227,10 @@ def worker_edit(request, uid):
     prof = getattr(worker, "profile", None)
     if prof is None:
         prof = WorkerProfile.objects.create(user=worker)
-    prof.full_name = (request.POST.get("full_name") or "").strip()
-    prof.emp_code = (request.POST.get("emp_code") or "").strip()
-    prof.designation = (request.POST.get("designation") or "").strip()
-    prof.phone = (request.POST.get("phone") or "").strip()
+    prof.full_name = _field(request, "full_name", WorkerProfile, "full_name")
+    prof.emp_code = _field(request, "emp_code", WorkerProfile, "emp_code")
+    prof.designation = _field(request, "designation", WorkerProfile, "designation")
+    prof.phone = _field(request, "phone", WorkerProfile, "phone")
     prof.join_date = post_bs_date(request, "join")   # None if left blank
     prof.save()
     return _wback(uid, ok="Employee details saved.")
@@ -222,7 +254,7 @@ def worker_reset_password(request, uid):
 @staff_required
 @require_POST
 def branch_create(request):
-    name = (request.POST.get("name") or "").strip()
+    name = _field(request, "name", Branch, "name")
     if not name:
         return redirect(f"/clock/branches/?{urlencode({'err': 'Enter a branch name.'})}")
     if Branch.objects.filter(name__iexact=name).exists():
@@ -231,7 +263,7 @@ def branch_create(request):
         radius = int(request.POST.get("radius_m") or 80)
     except ValueError:
         radius = 80
-    Branch.objects.create(name=name, radius_m=max(20, radius))
+    Branch.objects.create(name=name, radius_m=_clamp_radius(radius))
     return redirect(f"/clock/branches/?{urlencode({'ok': f'Branch {name} created. Set its location on-site or below.'})}")
 
 
@@ -239,22 +271,47 @@ def _bback(**msg):
     return redirect(f"/clock/branches/?{urlencode(msg)}")
 
 
+# Below 20 m normal GPS drift locks people out; above RADIUS_MAX_M the "fence"
+# stops fencing anything -- a 50 km radius covers every branch at once, so every
+# punch lands on whichever one sorts nearest and the geofence is decoration.
+# Widen this if a genuine site needs it.
+RADIUS_MIN_M, RADIUS_MAX_M = 20, 5000
+
+
+def _clamp_radius(metres):
+    return max(RADIUS_MIN_M, min(RADIUS_MAX_M, metres))
+
+
 @staff_required
 @require_POST
 def branch_edit(request, bid):
     branch = get_object_or_404(Branch, pk=bid)
     before = (branch.name, branch.lat, branch.lon, branch.radius_m)
-    name = (request.POST.get("name") or "").strip()
+    name = _field(request, "name", Branch, "name")
     if name:
+        # Branch.name is unique, so renaming onto another branch raised
+        # IntegrityError and returned a 500 page instead of saying what was wrong.
+        if Branch.objects.filter(name__iexact=name).exclude(pk=branch.pk).exists():
+            return _bback(err=f"Another branch is already called {name}.")
         branch.name = name
+    # Coordinates decide who can check in, so an impossible one is a typo worth
+    # refusing, not storing. lat=999 was accepted and left a fence nobody on
+    # Earth could ever stand inside — the branch silently stopped working and
+    # the only symptom was workers being told they were 13,000 km away.
+    limits = {"lat": (-90.0, 90.0), "lon": (-180.0, 180.0)}
     for f in ("lat", "lon"):
         v = (request.POST.get(f) or "").strip()
         try:
-            setattr(branch, f, float(v) if v else None)
+            parsed = float(v) if v else None
         except ValueError:
             return _bback(err=f"{f} must be a number.")
+        if parsed is not None:
+            low, high = limits[f]
+            if not (low <= parsed <= high):
+                return _bback(err=f"{f} must be between {low:g} and {high:g}.")
+        setattr(branch, f, parsed)
     try:
-        branch.radius_m = max(20, int(request.POST.get("radius_m") or branch.radius_m))
+        branch.radius_m = _clamp_radius(int(request.POST.get("radius_m") or branch.radius_m))
     except ValueError:
         pass
     branch.save()
@@ -309,11 +366,11 @@ def create_staff(request):
         with transaction.atomic():
             u = User.objects.create_user(username=username, password=password)
             WorkerProfile.objects.create(
-                user=u, branch=Branch.objects.filter(pk=request.POST.get("branch")).first(),
+                user=u, branch=_branch_from_post(request.POST.get("branch")),
                 staff_type=staff_type,
-                full_name=(request.POST.get("full_name") or "").strip(),
-                designation=(request.POST.get("designation") or "").strip(),
-                phone=(request.POST.get("phone") or "").strip())
+                full_name=_field(request, "full_name", WorkerProfile, "full_name"),
+                designation=_field(request, "designation", WorkerProfile, "designation"),
+                phone=_field(request, "phone", WorkerProfile, "phone"))
         return redirect(f"/clock/worker/{u.id}/?{urlencode({'ok': f'{username} created — they can sign in now.'})}")
     return render(request, "clock/reports/create_staff.html", base)
 

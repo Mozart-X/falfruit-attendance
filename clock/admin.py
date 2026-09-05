@@ -52,7 +52,8 @@ class SiteSettingsAdmin(BrandedAdminSiteMixin, admin.ModelAdmin):
         }),
         ("Attendance policy", {
             "description": "These used to be fixed in code. Changes apply within 30 seconds.",
-            "fields": ("duty_minutes", "setup_credit_min", "punch_gap_sec", "reveal_ms"),
+            "fields": ("duty_minutes", "setup_credit_min", "punch_gap_sec", "reveal_ms",
+                       "gps_max_accuracy_m"),
         }),
     )
     readonly_fields = ("login_logo_preview", "admin_logo_preview", "app_icon_preview")

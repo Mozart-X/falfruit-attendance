@@ -26,6 +26,27 @@ from ._common import worker_required
 logger = logging.getLogger("clock.punch")
 
 
+# Characters that must not appear raw inside a <script> block: "<" can start
+# a closing tag, and U+2028/U+2029 are line terminators to a JS parser but
+# not to json.dumps, which leaves them literal.
+_JS_ESCAPES = {
+    "<": "\\u003c", ">": "\\u003e", "&": "\\u0026",
+    "\u2028": "\\u2028", "\u2029": "\\u2029",
+}
+
+
+def _js_json(obj):
+    """json.dumps for embedding directly in a <script> block.
+
+    Escapes the characters that can end the block or break the parser, so a
+    branch name is data no matter what head office types into it.
+    """
+    out = json.dumps(obj)
+    for ch, esc in _JS_ESCAPES.items():
+        out = out.replace(ch, esc)
+    return out
+
+
 def _today_punches(user):
     return list(user.punches.filter(at__date=timezone.localdate()))
 
@@ -64,7 +85,11 @@ def clock(request):
     open_branch = next((p.branch for p in reversed(today) if p.kind == "IN" and p.branch), None)
     return render(request, "clock/clock.html", {
         "branch": open_branch or (prof.branch if prof else None),
-        "fences": json.dumps([
+        # This lands inside a <script> block via |safe, and json.dumps does not
+        # escape "<". A branch named "</script>..." therefore closed the block
+        # and ran whatever followed. Escaping the three characters that can start
+        # a tag keeps it valid JSON and inert as HTML.
+        "fences": _js_json([
             {"id": b.id, "name": b.name, "lat": b.lat, "lon": b.lon, "r": b.radius_m}
             for b in options]),
         "n_fences": len(options),

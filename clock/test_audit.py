@@ -1,0 +1,376 @@
+"""Regressions for the bugs found in the September 2026 audit.
+
+Each test names the defect it pins down. They are grouped by what breaks when
+they fail: a crash, a wrong number, or something readable that should not be.
+"""
+import json
+import os
+from datetime import timedelta
+from io import BytesIO
+
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.contrib.admin.models import LogEntry
+from django.core.exceptions import ValidationError
+from django.test import TestCase, Client
+from django.utils import timezone
+
+from openpyxl import load_workbook
+
+from .hours import day_moved
+from .models import Branch, WorkerProfile, Punch, SiteSettings
+from .nepdate import today_bs, to_bs_parts
+
+
+def at_hour(d, hour):
+    return timezone.make_aware(timezone.datetime.combine(
+        d, timezone.datetime.min.time()).replace(hour=hour))
+
+
+class CrashRegressions(TestCase):
+    """Pages that returned a 500 on ordinary data."""
+
+    def setUp(self):
+        self.b = Branch.objects.create(name="A", lat=27.7, lon=85.3, radius_m=80)
+        self.staff = User.objects.create_user("boss", password="x", is_staff=True)
+        self.c = Client()
+        self.c.force_login(self.staff)
+        self.by, self.bm = today_bs()
+
+    def test_export_survives_a_deleted_worker(self):
+        """Punch.user is SET_NULL, so keying the export on the User object hit
+        None.username and 500'd every month a departed worker had worked."""
+        u = User.objects.create_user("gone", password="x")
+        WorkerProfile.objects.create(user=u, branch=self.b, full_name="Gone Person",
+                                     emp_code="E9")
+        d = timezone.localdate()
+        Punch.objects.create(user=u, branch=self.b, kind="IN", at=at_hour(d, 9))
+        Punch.objects.create(user=u, branch=self.b, kind="OUT", at=at_hour(d, 17))
+        u.delete()
+
+        r = self.c.get(f"/clock/export/?y={self.by}&m={self.bm}")
+        self.assertEqual(r.status_code, 200)
+        ws = load_workbook(BytesIO(r.content))["Summary"]
+        rows = [row[1].value for row in ws.iter_rows(min_row=4)]
+        self.assertIn("Gone Person", rows)       # frozen name, still in payroll
+
+    def test_two_deleted_workers_stay_separate_in_the_export(self):
+        d = timezone.localdate()
+        for name in ("First Gone", "Second Gone"):
+            u = User.objects.create_user(name.replace(" ", ""), password="x")
+            WorkerProfile.objects.create(user=u, branch=self.b, full_name=name)
+            Punch.objects.create(user=u, branch=self.b, kind="IN", at=at_hour(d, 9))
+            Punch.objects.create(user=u, branch=self.b, kind="OUT", at=at_hour(d, 17))
+            u.delete()
+
+        r = self.c.get(f"/clock/export/?y={self.by}&m={self.bm}")
+        ws = load_workbook(BytesIO(r.content))["Summary"]
+        names = [row[1].value for row in ws.iter_rows(min_row=4) if row[1].value]
+        self.assertEqual(sorted(names), ["First Gone", "Second Gone"])
+
+    def test_export_junk_id_is_404_not_500(self):
+        for qs in ("worker=abc", "branch=", "worker=zzz"):
+            r = self.c.get(f"/clock/export/?y={self.by}&m={self.bm}&{qs}")
+            self.assertIn(r.status_code, (200, 404), qs)
+
+    def test_create_staff_junk_branch_id_does_not_500(self):
+        r = self.c.post("/clock/staff/new/",
+                        {"username": "newguy", "password": "pass1234", "branch": "abc"})
+        self.assertEqual(r.status_code, 302)
+        self.assertIsNone(User.objects.get(username="newguy").profile.branch)
+
+    def test_renaming_a_branch_onto_another_is_refused_not_a_500(self):
+        other = Branch.objects.create(name="Taken", lat=27.8, lon=85.4)
+        r = self.c.post(f"/clock/branch/{other.id}/edit/",
+                        {"name": "a", "lat": "27.8", "lon": "85.4", "radius_m": "80"})
+        self.assertEqual(r.status_code, 302)
+        other.refresh_from_db()
+        self.assertEqual(other.name, "Taken")
+
+
+class PayrollNumberRegressions(TestCase):
+    """Wrong hours are worse than a crash: nobody notices."""
+
+    def setUp(self):
+        self.b = Branch.objects.create(name="A", lat=27.7, lon=85.3, radius_m=80)
+        self.staff = User.objects.create_user("boss", password="x", is_staff=True)
+        self.c = Client()
+        self.c.force_login(self.staff)
+
+    def test_two_workers_sharing_a_name_get_two_rows(self):
+        """The daily report grouped on the DISPLAYED name, so two people both
+        called Ram Bahadur became one row: one vanished from the day and the
+        other appeared to have worked both shifts."""
+        d = timezone.localdate()
+        for uname in ("ram1", "ram2"):
+            u = User.objects.create_user(uname, password="x")
+            WorkerProfile.objects.create(user=u, branch=self.b, full_name="Ram Bahadur")
+            Punch.objects.create(user=u, branch=self.b, kind="IN", at=at_hour(d, 9))
+            Punch.objects.create(user=u, branch=self.b, kind="OUT", at=at_hour(d, 17))
+
+        rows = self.c.get("/clock/summary/").context["rows"]
+        mine = [r for r in rows if r["worker"] == "Ram Bahadur"]
+        self.assertEqual(len(mine), 2)
+        self.assertEqual({r["worked"] for r in mine}, {"8h 0m"})     # 8h each
+        self.assertEqual(len({r["worker_id"] for r in mine}), 2)     # distinct people
+
+    def test_day_editor_keeps_each_half_of_a_moved_shift(self):
+        """Opening at Home and closing at Other is allowed for regular staff.
+        Fixing a typo in the times used to rewrite BOTH punches to one branch,
+        erasing the move from every report."""
+        other = Branch.objects.create(name="B", lat=27.8, lon=85.4, radius_m=80)
+        u = User.objects.create_user("mv", password="x")
+        WorkerProfile.objects.create(user=u, branch=self.b,
+                                     staff_type=WorkerProfile.REGULAR)
+        day = timezone.localdate() - timedelta(days=2)
+        Punch.objects.create(user=u, branch=self.b, kind="IN", at=at_hour(day, 9))
+        Punch.objects.create(user=u, branch=other, kind="OUT", at=at_hour(day, 17))
+
+        y, m, dd = to_bs_parts(day)
+        self.c.post(f"/clock/worker/{u.id}/day/save/", {
+            "date_y": y, "date_m": m, "date_d": dd,
+            "time_in": ["09:30"], "time_out": ["17:30"]})
+
+        got = [(p.kind, p.branch.name) for p in
+               u.punches.filter(at__date=day).order_by("at")]
+        self.assertEqual(got, [("IN", "A"), ("OUT", "B")])
+        self.assertTrue(day_moved(list(u.punches.filter(at__date=day))))
+
+    def test_a_new_row_added_by_the_editor_uses_the_days_branch(self):
+        other = Branch.objects.create(name="B", lat=27.8, lon=85.4, radius_m=80)
+        u = User.objects.create_user("mv2", password="x")
+        WorkerProfile.objects.create(user=u, branch=self.b,
+                                     staff_type=WorkerProfile.REGULAR)
+        day = timezone.localdate() - timedelta(days=2)
+        Punch.objects.create(user=u, branch=other, kind="IN", at=at_hour(day, 9))
+        Punch.objects.create(user=u, branch=other, kind="OUT", at=at_hour(day, 12))
+
+        y, m, dd = to_bs_parts(day)
+        self.c.post(f"/clock/worker/{u.id}/day/save/", {
+            "date_y": y, "date_m": m, "date_d": dd,
+            "time_in": ["09:00", "13:00"], "time_out": ["12:00", "17:00"]})
+        got = {p.branch.name for p in u.punches.filter(at__date=day)}
+        self.assertEqual(got, {"B"})     # the added pair follows the day, not home
+
+
+class InputHardening(TestCase):
+    def setUp(self):
+        self.b = Branch.objects.create(name="A", lat=27.7, lon=85.3, radius_m=80)
+        self.staff = User.objects.create_user("boss", password="x", is_staff=True)
+        self.c = Client()
+        self.c.force_login(self.staff)
+
+    def test_overlong_text_is_trimmed_to_the_column(self):
+        """SQLite does not enforce max_length, so this only failed on a real
+        database, or produced a corrupt export."""
+        u = User.objects.create_user("big", password="x")
+        WorkerProfile.objects.create(user=u, branch=self.b)
+        self.c.post(f"/clock/worker/{u.id}/edit/",
+                    {"full_name": "N" * 500, "emp_code": "E" * 90,
+                     "designation": "D" * 300, "phone": "9" * 90})
+        p = WorkerProfile.objects.get(user=u)
+        self.assertEqual(len(p.full_name), 120)
+        self.assertEqual(len(p.emp_code), 30)
+        self.assertEqual(len(p.designation), 80)
+        self.assertEqual(len(p.phone), 30)
+
+    def test_impossible_branch_coordinates_are_refused(self):
+        self.c.post(f"/clock/branch/{self.b.id}/edit/",
+                    {"name": "A", "lat": "999", "lon": "85.3", "radius_m": "80"})
+        self.b.refresh_from_db()
+        self.assertEqual(self.b.lat, 27.7)          # unchanged
+        self.c.post(f"/clock/branch/{self.b.id}/edit/",
+                    {"name": "A", "lat": "27.7", "lon": "5000", "radius_m": "80"})
+        self.b.refresh_from_db()
+        self.assertEqual(self.b.lon, 85.3)
+
+    def test_valid_coordinates_still_save(self):
+        self.c.post(f"/clock/branch/{self.b.id}/edit/",
+                    {"name": "A", "lat": "-33.86", "lon": "151.2", "radius_m": "120"})
+        self.b.refresh_from_db()
+        self.assertEqual((self.b.lat, self.b.lon, self.b.radius_m), (-33.86, 151.2, 120))
+
+    def test_radius_is_clamped_to_a_range_that_still_fences(self):
+        from .views.manage import RADIUS_MIN_M, RADIUS_MAX_M
+        self.c.post(f"/clock/branch/{self.b.id}/edit/",
+                    {"name": "A", "lat": "27.7", "lon": "85.3", "radius_m": "50000000"})
+        self.b.refresh_from_db()
+        self.assertEqual(self.b.radius_m, RADIUS_MAX_M)
+        self.c.post(f"/clock/branch/{self.b.id}/edit/",
+                    {"name": "A", "lat": "27.7", "lon": "85.3", "radius_m": "1"})
+        self.b.refresh_from_db()
+        self.assertEqual(self.b.radius_m, RADIUS_MIN_M)
+
+
+class InjectionRegressions(TestCase):
+    def setUp(self):
+        self.b = Branch.objects.create(name="A", lat=27.7, lon=85.3, radius_m=80)
+        self.staff = User.objects.create_user("boss", password="x", is_staff=True)
+
+    def test_branch_name_cannot_close_the_script_block(self):
+        Branch.objects.create(name="</script><b>pwned</b>",
+                              lat=27.7, lon=85.3, radius_m=80)
+        u = User.objects.create_user("w", password="x")
+        WorkerProfile.objects.create(user=u, branch=self.b,
+                                     staff_type=WorkerProfile.REGULAR)
+        c = Client()
+        c.force_login(u)
+        html = c.get("/clock/").content.decode()
+        self.assertNotIn("</script><b>pwned</b>", html)
+
+    def test_the_escaped_fences_are_still_valid_json(self):
+        Branch.objects.create(name="</script>", lat=27.75, lon=85.35, radius_m=80)
+        u = User.objects.create_user("w2", password="x")
+        WorkerProfile.objects.create(user=u, branch=self.b,
+                                     staff_type=WorkerProfile.REGULAR)
+        c = Client()
+        c.force_login(u)
+        raw = c.get("/clock/").context["fences"]
+        names = {f["name"] for f in json.loads(raw)}
+        self.assertIn("</script>", names)                # round-trips intact
+
+    def test_a_junk_accent_cannot_rewrite_the_stylesheet(self):
+        # update() bypasses validation, standing in for a row written before the
+        # validator existed
+        payload = "red;}*{display:none"
+        s = SiteSettings.load()
+        SiteSettings.objects.filter(pk=s.pk).update(accent=payload)
+        c = Client()
+        c.force_login(self.staff)
+        html = c.get("/clock/dashboard/").content.decode()
+        self.assertNotIn(payload, html)                  # never reaches the CSS
+        self.assertIn("--teal:#17a2b8", html)            # falls back to the default
+
+    def test_a_real_accent_still_reaches_the_page(self):
+        s = SiteSettings.load()
+        s.accent = "#ff8800"
+        s.save()
+        c = Client()
+        c.force_login(self.staff)
+        self.assertContains(c.get("/clock/dashboard/"), "#ff8800")
+
+    def test_admin_refuses_to_save_a_junk_accent(self):
+        s = SiteSettings.load()
+        s.accent = "red;}*{display:none"
+        with self.assertRaises(ValidationError):
+            s.full_clean()
+
+
+class MediaPrivacy(TestCase):
+    """Staff photos were readable by anyone who could guess the URL, and the
+    filenames are sequential user ids."""
+
+    def setUp(self):
+        photo_dir = os.path.join(settings.MEDIA_ROOT, "staff_photos")
+        os.makedirs(photo_dir, exist_ok=True)
+        self.photo = os.path.join(photo_dir, "test-audit-photo.jpg")
+        with open(self.photo, "wb") as fh:
+            fh.write(b"pretend-jpeg")
+
+        brand_dir = os.path.join(settings.MEDIA_ROOT, "branding")
+        os.makedirs(brand_dir, exist_ok=True)
+        self.logo = os.path.join(brand_dir, "test-audit-logo.png")
+        with open(self.logo, "wb") as fh:
+            fh.write(b"pretend-png")
+
+    def tearDown(self):
+        for f in (self.photo, self.logo):
+            if os.path.exists(f):
+                os.remove(f)
+
+    @staticmethod
+    def _fetch(client, url):
+        """serve() answers with a FileResponse that holds the file open, and
+        Windows will not unlink an open file. Drain and close before tearDown."""
+        r = client.get(url)
+        if r.status_code == 200:
+            b"".join(r.streaming_content)
+        r.close()
+        return r
+
+    def test_anonymous_cannot_read_a_staff_photo(self):
+        r = self._fetch(Client(), "/media/staff_photos/test-audit-photo.jpg")
+        self.assertNotEqual(r.status_code, 200)
+
+    def test_a_signed_in_user_can_read_it(self):
+        u = User.objects.create_user("looker", password="x")
+        c = Client()
+        c.force_login(u)
+        r = self._fetch(c, "/media/staff_photos/test-audit-photo.jpg")
+        self.assertEqual(r.status_code, 200)
+
+    def test_branding_stays_public(self):
+        """The sign-in page and the PWA manifest are fetched before login."""
+        r = self._fetch(Client(), "/media/branding/test-audit-logo.png")
+        self.assertEqual(r.status_code, 200)
+
+
+class AuditTrail(TestCase):
+    """audit.record() called LogEntry.objects.log_action(), removed in Django 6.
+    Every call raised AttributeError into a bare `except`, so the admin history
+    and `manage.py geofence_report` had been empty since the upgrade."""
+
+    def setUp(self):
+        self.b = Branch.objects.create(name="A", lat=27.7, lon=85.3, radius_m=80)
+        self.staff = User.objects.create_user("boss", password="x", is_staff=True)
+        self.c = Client()
+        self.c.force_login(self.staff)
+
+    def test_a_branch_edit_lands_in_the_admin_log(self):
+        self.c.post(f"/clock/branch/{self.b.id}/edit/",
+                    {"name": "A", "lat": "27.71", "lon": "85.31", "radius_m": "90"})
+        self.assertEqual(LogEntry.objects.count(), 1)
+        e = LogEntry.objects.get()
+        self.assertEqual(e.user, self.staff)
+        self.assertIn("27.71", e.change_message)
+        self.assertEqual(e.object_id, str(self.b.pk))
+
+    def test_an_unchanged_save_logs_nothing(self):
+        self.c.post(f"/clock/branch/{self.b.id}/edit/",
+                    {"name": "A", "lat": "27.7", "lon": "85.3", "radius_m": "80"})
+        self.assertEqual(LogEntry.objects.count(), 0)
+
+
+class AdminReachability(TestCase):
+    def test_every_editable_setting_appears_in_the_admin_form(self):
+        """gps_max_accuracy_m existed, was enforced on every punch, and was
+        missing from the fieldsets, so nobody could ever change it."""
+        from .admin import SiteSettingsAdmin
+        shown = set()
+        for _label, opts in SiteSettingsAdmin.fieldsets:
+            shown |= set(opts["fields"])
+        editable = {f.name for f in SiteSettings._meta.fields if f.name != "id"}
+        self.assertEqual(editable - shown, set())
+
+
+class LoginPageBranding(TestCase):
+    """Django's LoginView sets `site` in its own context, which beats the
+    clock.context.site processor. On the sign-in page `site` was therefore a
+    RequestSite with no branding fields, and Django resolves a missing attribute
+    to "" instead of raising -- so the uploaded logo, the company-name fallback
+    and the support note were all silently blank, and always had been."""
+
+    def test_site_in_the_login_context_is_our_settings_row(self):
+        r = Client().get("/login/")
+        self.assertIsInstance(r.context["site"], SiteSettings)
+
+    def test_company_name_falls_back_onto_the_page(self):
+        s = SiteSettings.load()
+        s.company_name = "Fal Fruit Nepal"
+        s.login_logo = None
+        s.save()
+        self.assertContains(Client().get("/login/"), "Fal Fruit Nepal")
+
+    def test_an_uploaded_logo_is_rendered(self):
+        s = SiteSettings.load()
+        s.login_logo = "branding/login_logo.png"
+        s.save()
+        html = Client().get("/login/").content.decode()
+        self.assertIn("/media/branding/login_logo.png", html)
+        self.assertIn('class="logo"', html)
+
+    def test_the_support_note_shows(self):
+        s = SiteSettings.load()
+        s.support_note = "Call head office on 01-4000000"
+        s.save()
+        self.assertContains(Client().get("/login/"), "Call head office on 01-4000000")
