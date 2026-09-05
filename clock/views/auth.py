@@ -21,6 +21,7 @@ wired up.
 """
 from django.contrib.auth.views import LoginView
 
+from .. import throttle
 from ..models import SiteSettings
 
 
@@ -36,4 +37,30 @@ class BrandedSiteMixin:
 
 
 class BrandedLoginView(BrandedSiteMixin, LoginView):
+    """The sign-in page, branded and gently rate-limited.
+
+    The throttle is per source address, never per account — see clock/throttle.py
+    for why. Head office is the account worth protecting: workers are additionally
+    bound to one device, but a head-office login is the whole dashboard, every
+    employee's phone number and photo, and all payroll.
+    """
     template_name = "clock/login.html"
+
+    def post(self, request, *args, **kwargs):
+        wait = throttle.seconds_blocked(request)
+        if wait:
+            # Re-render the form rather than a bare 429: a worker who lands here
+            # by accident needs a sentence they can act on, not a status code.
+            return self.render_to_response(self.get_context_data(
+                form=self.get_form(),
+                throttled=f"Too many sign-in attempts. Wait about "
+                          f"{wait // 60} minutes and try again."))
+        return super().post(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        throttle.clear(self.request)
+        return super().form_valid(form)
+
+    def form_invalid(self, form):
+        throttle.record_failure(self.request)
+        return super().form_invalid(form)

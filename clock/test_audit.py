@@ -424,3 +424,79 @@ class DailyReportIsMonthScoped(TestCase):
     def test_junk_month_params_fall_back_to_this_month(self):
         for qs in ("?y=abc&m=99", "?y=1&m=0", "?m=13", ""):
             self.assertEqual(self.c.get(f"/clock/summary/{qs}").status_code, 200, qs)
+
+
+class LoginThrottle(TestCase):
+    """Per-address, never per-account, and generous enough that honest fumbling
+    never sees it."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        User.objects.create_user("worker", password="rightpass1")
+
+    def _bad(self, c, ip="203.0.113.9", n=1):
+        for _ in range(n):
+            r = c.post("/login/", {"username": "worker", "password": "wrong"},
+                       HTTP_CF_CONNECTING_IP=ip)
+        return r
+
+    def test_a_few_typos_are_never_throttled(self):
+        from .throttle import MAX_FAILURES
+        c = Client()
+        self._bad(c, n=MAX_FAILURES - 1)
+        r = c.post("/login/", {"username": "worker", "password": "rightpass1"},
+                   HTTP_CF_CONNECTING_IP="203.0.113.9")
+        self.assertEqual(r.status_code, 302)        # signed in, no friction
+
+    def test_sustained_guessing_is_paused(self):
+        from .throttle import MAX_FAILURES
+        c = Client()
+        self._bad(c, n=MAX_FAILURES)
+        r = c.post("/login/", {"username": "worker", "password": "rightpass1"},
+                   HTTP_CF_CONNECTING_IP="203.0.113.9")
+        self.assertEqual(r.status_code, 200)        # not signed in
+        self.assertContains(r, "Too many sign-in attempts")
+
+    def test_one_address_being_throttled_does_not_affect_anyone_else(self):
+        """The whole point: no account lockout, and no shared bucket. Behind
+        nginx+Cloudflare every request has REMOTE_ADDR 127.0.0.1, so keying on
+        that would lock out the entire company at once."""
+        from .throttle import MAX_FAILURES
+        attacker = Client()
+        self._bad(attacker, ip="198.51.100.7", n=MAX_FAILURES)
+
+        victim = Client()
+        r = victim.post("/login/", {"username": "worker", "password": "rightpass1"},
+                        HTTP_CF_CONNECTING_IP="203.0.113.9")
+        self.assertEqual(r.status_code, 302)        # same account, different IP: fine
+
+    def test_a_successful_sign_in_clears_the_count(self):
+        from .throttle import MAX_FAILURES
+        c = Client()
+        self._bad(c, n=MAX_FAILURES - 1)
+        c.post("/login/", {"username": "worker", "password": "rightpass1"},
+               HTTP_CF_CONNECTING_IP="203.0.113.9")
+        c.post("/logout/")
+        self._bad(c, n=MAX_FAILURES - 1)            # counter restarted, still fine
+        r = c.post("/login/", {"username": "worker", "password": "rightpass1"},
+                   HTTP_CF_CONNECTING_IP="203.0.113.9")
+        self.assertEqual(r.status_code, 302)
+
+    def test_client_ip_prefers_the_real_caller_over_the_proxy(self):
+        from django.test import RequestFactory
+        from .throttle import client_ip
+        rf = RequestFactory()
+        self.assertEqual(client_ip(rf.get("/", HTTP_CF_CONNECTING_IP="1.2.3.4",
+                                          HTTP_X_FORWARDED_FOR="9.9.9.9")), "1.2.3.4")
+        self.assertEqual(client_ip(rf.get("/", HTTP_X_FORWARDED_FOR="5.6.7.8, 10.0.0.1")),
+                         "5.6.7.8")
+        self.assertEqual(client_ip(rf.get("/")), "127.0.0.1")
+
+    def test_a_broken_cache_never_blocks_sign_in(self):
+        from unittest.mock import patch
+        from . import throttle
+        with patch.object(throttle.cache, "get", side_effect=RuntimeError("down")):
+            r = Client().post("/login/", {"username": "worker", "password": "rightpass1"},
+                              HTTP_CF_CONNECTING_IP="203.0.113.9")
+        self.assertEqual(r.status_code, 302)        # fails open

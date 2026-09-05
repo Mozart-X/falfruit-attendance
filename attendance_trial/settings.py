@@ -122,6 +122,18 @@ STORAGES = {
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Shared across gunicorn workers, on purpose. The login throttle
+# (clock/throttle.py) counts failures here, and the default in-memory cache is
+# per-process — with 3 workers a guesser would get 3x the allowance and the
+# count would reset on every restart. A file cache is slower than memory and
+# entirely fast enough for what it holds.
+CACHES = {"default": {
+    "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+    "LOCATION": str(BASE_DIR / ".cache"),
+    "TIMEOUT": 300,
+    "OPTIONS": {"MAX_ENTRIES": 1000},
+}}
+
 # --- seamless login: stay logged in ~90 days, renew on activity ---
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "home"   # role-based: staff -> dashboard, worker -> punch

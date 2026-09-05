@@ -29,7 +29,8 @@
     <div class="brandname">{{ site.company_name }}</div>
   {% endif %}
   <h1>Sign in</h1>
-  {% if form.errors %}<div class="err">Wrong username or password.</div>{% endif %}
+  {% if throttled %}<div class="err">{{ throttled }}</div>
+  {% elif form.errors %}<div class="err">Wrong username or password.</div>{% endif %}
   <label>Username</label>
   <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus>
   <label>Password</label>

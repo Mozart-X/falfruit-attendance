@@ -8,7 +8,7 @@ nginx serves `/static/` and `/media/branding/` from disk. It deliberately does
 **not** serve `/media/staff_photos/` — those go through Django so that signing in
 is required to view them. Do not add a blanket `location /media/` block back.
 
-Assumes: Ubuntu 24.04, app at `/srv/attendance`, hostname `attendance.falfruitnepal.com`.
+Assumes: Ubuntu 24.04, app at `/home/mozart/apps/attendance` (gunicorn on 127.0.0.1:8002), hostname `attendance.falfruitnepal.com`.
 Change paths/names to taste.
 
 ---
@@ -21,13 +21,13 @@ sudo apt install -y python3-venv python3-pip nginx git
 
 ## 2. App user + code
 ```bash
-sudo useradd --system --home /srv/attendance --shell /usr/sbin/nologin attendance
-sudo mkdir -p /srv/attendance
-sudo chown attendance:www-data /srv/attendance
-sudo -u attendance git clone https://github.com/Mozart-X/falfruit-attendance.git /srv/attendance
-cd /srv/attendance
-sudo -u attendance python3 -m venv .venv
-sudo -u attendance .venv/bin/pip install -r requirements.txt
+sudo useradd --system --home /home/mozart/apps/attendance --shell /usr/sbin/nologin attendance
+sudo mkdir -p /home/mozart/apps/attendance
+sudo chown attendance:www-data /home/mozart/apps/attendance
+sudo -u attendance git clone https://github.com/Mozart-X/falfruit-attendance.git /home/mozart/apps/attendance
+cd /home/mozart/apps/attendance
+sudo -u attendance python3 -m venv venv
+sudo -u attendance venv/bin/pip install -r requirements.txt
 ```
 
 ## 3. Environment
@@ -40,9 +40,9 @@ sudo chmod 600 .env
 
 ## 4. Database, static, admin
 ```bash
-sudo -u attendance .venv/bin/python manage.py migrate
-sudo -u attendance .venv/bin/python manage.py collectstatic --noinput
-sudo -u attendance .venv/bin/python manage.py createsuperuser   # your admin login
+sudo -u attendance venv/bin/python manage.py migrate
+sudo -u attendance venv/bin/python manage.py collectstatic --noinput
+sudo -u attendance venv/bin/python manage.py createsuperuser   # your admin login
 # media/ and logs/ are created on first use; make sure the app user owns them:
 sudo -u attendance mkdir -p media logs
 ```
@@ -86,11 +86,11 @@ Open **https://attendance.falfruitnepal.com** — you should get the sign-in pag
 
 ## Updating later
 ```bash
-cd /srv/attendance
+cd /home/mozart/apps/attendance
 sudo -u attendance git pull
-sudo -u attendance .venv/bin/pip install -r requirements.txt
-sudo -u attendance .venv/bin/python manage.py migrate
-sudo -u attendance .venv/bin/python manage.py collectstatic --noinput
+sudo -u attendance venv/bin/pip install -r requirements.txt
+sudo -u attendance venv/bin/python manage.py migrate
+sudo -u attendance venv/bin/python manage.py collectstatic --noinput
 sudo systemctl restart attendance
 ```
 
@@ -101,16 +101,20 @@ sudo systemctl restart attendance
   "set to my current spot" button — that caused a branch to be moved by accident.
 - **Back up the data nightly** — `db.sqlite3` + `media/` are the whole record:
   ```bash
-  # /etc/cron.daily/attendance-backup  (chmod +x)
-  install -d -o attendance /srv/backups
-  cp /srv/attendance/db.sqlite3 /srv/backups/db-$(date +%F).sqlite3
-  find /srv/backups -name 'db-*.sqlite3' -mtime +30 -delete
+  # deploy/backup.sh works out its own paths, snapshots SQLite safely (WAL),
+  # includes media/, verifies the copy opens, and keeps 30 days.
+  sudo ln -s "$PWD/deploy/backup.sh" /etc/cron.daily/attendance-backup
+  chmod +x deploy/backup.sh
+  ./deploy/backup.sh          # run once by hand and read the output
+
+  # An earlier snippet here hardcoded /home/mozart/apps/attendance. On a checkout anywhere
+  # else it silently backed up nothing, so nothing is hardcoded now.
   ```
 
 ## Diagnostics
-- Rejected check-ins and branch edits are logged: `tail -f /srv/attendance/logs/clock.log`
+- Rejected check-ins and branch edits are logged: `tail -f /home/mozart/apps/attendance/logs/clock.log`
 - Branch coordinates + recent punches + who-changed-a-branch:
-  `sudo -u attendance .venv/bin/python manage.py geofence_report`
+  `sudo -u attendance venv/bin/python manage.py geofence_report`
 - App logs: `sudo journalctl -u attendance -f`
 
 ## Notes

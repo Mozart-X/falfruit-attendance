@@ -1,20 +1,22 @@
 # /etc/systemd/system/attendance.service
-# Runs the Django app under gunicorn on a private unix socket. nginx talks to it.
+# Mirrors the unit already running on the server. Diff before replacing:
+#   systemctl cat attendance
+# Runs the Django app under gunicorn on a local port. nginx proxies to it.
+# --bind MUST match proxy_pass in deploy/nginx-attendance.conf. This was a unix
+# socket that nothing created; copying it over a working unit caused a 502.
 [Unit]
 Description=Fal Fruit Attendance (gunicorn)
 After=network.target
 
 [Service]
-User=attendance
+User=mozart
 Group=www-data
-WorkingDirectory=/srv/attendance
-EnvironmentFile=/srv/attendance/.env
-RuntimeDirectory=attendance
-RuntimeDirectoryMode=0775
-ExecStart=/srv/attendance/.venv/bin/gunicorn \
+WorkingDirectory=/home/mozart/apps/attendance
+EnvironmentFile=/home/mozart/apps/attendance/.env
+ExecStart=/home/mozart/apps/attendance/venv/bin/gunicorn \
     --workers 3 \
     --timeout 60 \
-    --bind unix:/run/attendance/gunicorn.sock \
+    --bind 127.0.0.1:8002 \
     attendance_trial.wsgi:application
 Restart=always
 RestartSec=3
