@@ -19,12 +19,11 @@
    <div class="hd"><span class="t">Employee list · {{ rows|length }}</span></div>
    <div class="bd scroll">
      <table>
-       <thead><tr><th></th><th>Emp code</th><th>Name</th><th>Branch</th><th>Designation</th><th>Phone</th><th>Joined</th><th></th></tr></thead>
+       <thead><tr><th></th><th>Name</th><th>Branch</th><th>Designation</th><th>Phone</th><th>Joined</th><th></th></tr></thead>
        <tbody>
        {% for r in rows %}
          <tr>
            <td>{% if r.photo %}<img class="av-sm" src="{{ r.photo.url }}" alt="">{% else %}<span class="av-sm">{{ r.initials }}</span>{% endif %}</td>
-           <td>{{ r.code }}</td>
            <td><a href="{% url 'worker_month' r.uid %}"><b>{{ r.name }}</b></a></td>
            <td>{{ r.branch }}</td>
            <td>{{ r.designation }}</td>
@@ -51,12 +50,11 @@
    <summary class="hd" style="cursor:pointer;list-style:none">Dormant staff · {{ dormant|length }} <span class="mut" style="font-weight:400">(on leave / left — history kept, not counted)</span></summary>
    <div class="bd scroll">
      <table>
-       <thead><tr><th></th><th>Emp code</th><th>Name</th><th>Branch</th><th>Designation</th><th></th></tr></thead>
+       <thead><tr><th></th><th>Name</th><th>Branch</th><th>Designation</th><th></th></tr></thead>
        <tbody>
        {% for r in dormant %}
          <tr>
            <td>{% if r.photo %}<img class="av-sm" src="{{ r.photo.url }}" alt="">{% else %}<span class="av-sm">{{ r.initials }}</span>{% endif %}</td>
-           <td>{{ r.code }}</td>
            <td><a href="{% url 'worker_month' r.uid %}">{{ r.name }}</a></td>
            <td>{{ r.branch }}</td>
            <td>{{ r.designation }}</td>

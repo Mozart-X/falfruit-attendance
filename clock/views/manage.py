@@ -252,7 +252,6 @@ def worker_edit(request, uid):
                                "Phone numbers identify staff on payroll, so two "
                                "people can't share one.")
     prof.full_name = _field(request, "full_name", WorkerProfile, "full_name")
-    prof.emp_code = _field(request, "emp_code", WorkerProfile, "emp_code")
     prof.designation = _field(request, "designation", WorkerProfile, "designation")
     prof.phone = phone
     prof.join_date = post_bs_date(request, "join")   # None if left blank

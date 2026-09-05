@@ -108,14 +108,15 @@ class BranchAdmin(BrandedAdminSiteMixin, admin.ModelAdmin):
 
 @admin.register(WorkerProfile)
 class WorkerProfileAdmin(BrandedAdminSiteMixin, admin.ModelAdmin):
-    list_display = ("user", "full_name", "emp_code", "designation",
+    list_display = ("user", "full_name", "phone", "designation",
                     "branch", "staff_type", "punches_at", "active")
     list_filter = ("staff_type", "branch", "user__is_active")
-    search_fields = ("user__username", "full_name", "emp_code")
+    # phone is the identifier now, so it is what you look staff up by
+    search_fields = ("user__username", "full_name", "phone")
     autocomplete_fields = ("user",)
     filter_horizontal = ("extra_branches",)
     fieldsets = (
-        (None, {"fields": ("user", "full_name", "emp_code", "designation", "phone", "join_date")}),
+        (None, {"fields": ("user", "full_name", "phone", "designation", "join_date")}),
         ("Where they may check in", {
             "description": "Regular staff can punch at any branch and every punch records "
                            "which one. Branch staff are limited to their home branch, plus "
@@ -222,7 +223,7 @@ class WorkerProfileInline(admin.StackedInline):
     filter_horizontal = ("extra_branches",)
     verbose_name_plural = "Employee details"
     fieldsets = (
-        (None, {"fields": ("full_name", "emp_code", "designation", "phone", "join_date")}),
+        (None, {"fields": ("full_name", "phone", "designation", "join_date")}),
         ("Where they may check in", {
             "fields": ("staff_type", "branch", "extra_branches"),
         }),
@@ -249,7 +250,7 @@ class UserAdmin(BrandedAdminSiteMixin, DjangoUserAdmin):
                     "is_active", "is_staff", "punch_count")
     list_filter = ("is_active", "is_staff", "profile__staff_type", "profile__branch")
     search_fields = ("username", "first_name", "last_name", "email",
-                     "profile__full_name", "profile__emp_code")
+                     "profile__full_name", "profile__phone")
     actions = ["purge_with_attendance"]
 
     def get_inline_instances(self, request, obj=None):

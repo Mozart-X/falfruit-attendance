@@ -82,7 +82,6 @@
      <form class="fixform" method="post" action="{% url 'worker_edit' worker.id %}">
        {% csrf_token %}
        <label>Full name <input name="full_name" value="{{ prof.full_name }}" placeholder="{{ worker.username }}"></label>
-       <label>Emp code <input name="emp_code" value="{{ prof.emp_code }}"></label>
        <label>Designation <input name="designation" value="{{ prof.designation }}"></label>
        <label>Phone <input name="phone" value="{{ prof.phone }}"></label>
        <label>Join date {% include "clock/_bsdate.html" with name="join" optional=1 y=join_parts.0 m=join_parts.1 d=join_parts.2 %}</label>

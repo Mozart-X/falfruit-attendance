@@ -166,13 +166,15 @@ class InputHardening(TestCase):
         u = User.objects.create_user("big", password="x")
         WorkerProfile.objects.create(user=u, branch=self.b)
         self.c.post(f"/clock/worker/{u.id}/edit/",
-                    {"full_name": "N" * 500, "emp_code": "E" * 90,
-                     "designation": "D" * 300, "phone": "9" * 90})
+                    {"full_name": "N" * 500, "designation": "D" * 300,
+                     "phone": "9" * 90})
         p = WorkerProfile.objects.get(user=u)
         self.assertEqual(len(p.full_name), 120)
-        self.assertEqual(len(p.emp_code), 30)
         self.assertEqual(len(p.designation), 80)
         self.assertEqual(len(p.phone), 30)
+        # emp_code is no longer written by this form at all — it was dropped
+        # from every screen when phone became the identifier
+        self.assertEqual(p.emp_code, "")
 
     def test_impossible_branch_coordinates_are_refused(self):
         self.c.post(f"/clock/branch/{self.b.id}/edit/",

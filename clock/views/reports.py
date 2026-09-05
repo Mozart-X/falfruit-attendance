@@ -66,7 +66,7 @@ def employees(request):
     """Employee PIS: the master list of everyone, across branches."""
     base = WorkerProfile.objects.filter(user__is_staff=False).select_related("user", "branch")
     def row(p):
-        return {"uid": p.user_id, "code": p.emp_code or "—", "name": p.name,
+        return {"uid": p.user_id, "name": p.name,
                 "initials": p.name[:2].upper(), "photo": p.photo if p.photo else None,
                 "branch": p.branch.name if p.branch else "—",
                 "designation": p.designation or "—", "phone": p.phone or "—",
@@ -154,7 +154,7 @@ def monthly(request):
         prof = getattr(user, "profile", None) if user else None
         t = month_totals(group_by_day(plist), cfg)
         rows.append({
-            "code": (prof.emp_code if prof and prof.emp_code else plist[0].worker_code or "—"),
+            "phone": (prof.phone if prof and prof.phone else "—"),
             "worker": plist[0].display_name, "worker_id": uid,
             "branch": ", ".join(sorted(t["branches"])) or "-",
             "days": t["days"],

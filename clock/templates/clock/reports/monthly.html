@@ -13,10 +13,10 @@
    <div class="hd"><span class="t">{{ month_name }} {{ year }} · {{ month_days }} days · duty {{ duty }}h/day, breaks excluded</span></div>
    <div class="bd scroll">
      <table>
-       <thead><tr><th>Emp code</th><th>Worker</th><th>Branch</th><th>Present days</th><th>Worked hrs</th><th>Overtime</th><th>Undertime</th><th>Issues</th></tr></thead>
+       <thead><tr><th>Phone</th><th>Worker</th><th>Branch</th><th>Present days</th><th>Worked hrs</th><th>Overtime</th><th>Undertime</th><th>Issues</th></tr></thead>
        <tbody>
        {% for r in rows %}
-         <tr><td>{{ r.code }}</td>
+         <tr><td>{{ r.phone }}</td>
              {# no worker_id = the account was deleted; history stays, the link can't #}
              <td>{% if r.worker_id %}<a href="{% url 'worker_month' r.worker_id %}?y={{ year }}&m={{ month }}">{{ r.worker }}</a>
                  {% else %}{{ r.worker }} <span class="mut" style="font-size:11px">· removed</span>{% endif %}</td>
