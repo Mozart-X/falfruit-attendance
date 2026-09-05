@@ -22,7 +22,18 @@
 # with ATTENDANCE_BACKUP_DIR. Keeps 30 days.
 set -eu
 
-APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Resolve the symlink first. Installed the documented way this runs as
+# /etc/cron.daily/attendance-backup, so $0 is the SYMLINK, and dirname/.. would
+# make APP_DIR "/etc" — the script then looked for /etc/db.sqlite3 and died with
+# a bare sqlite traceback. Running it by its real path masked this completely.
+SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+APP_DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
+
+if [ ! -f "$APP_DIR/db.sqlite3" ]; then
+    echo "backup FAILED: no db.sqlite3 under $APP_DIR" >&2
+    echo "  (script resolved to $SELF)" >&2
+    exit 1
+fi
 
 # Destination follows whoever OWNS the app, not whoever runs the script. From
 # /etc/cron.daily this runs as root, and defaulting to $HOME would quietly put
