@@ -616,3 +616,74 @@ class ExportColumnWidths(TestCase):
         ws = self._summary()
         self.assertEqual(ws.freeze_panes, "A4")
         self.assertTrue(ws.auto_filter.ref.startswith("A3:"))
+
+
+class PhoneIsTheIdentifier(TestCase):
+    """Phone replaces emp_code as the pointer payroll reads, so it has to be
+    unique — otherwise it cannot do the one job it exists for: telling apart
+    two staff with the same name."""
+
+    def setUp(self):
+        self.b = Branch.objects.create(name="A", lat=27.7, lon=85.3, radius_m=80)
+        self.staff = User.objects.create_user("boss", password="x", is_staff=True)
+        self.c = Client()
+        self.c.force_login(self.staff)
+        self.by, self.bm = today_bs()
+        self.a = User.objects.create_user("a", password="x")
+        WorkerProfile.objects.create(user=self.a, branch=self.b,
+                                     full_name="Ram Bahadur", phone="9800000001")
+        self.b2 = User.objects.create_user("b", password="x")
+        WorkerProfile.objects.create(user=self.b2, branch=self.b, full_name="Ram Bahadur")
+
+    def test_phone_appears_in_the_export(self):
+        d = timezone.localdate()
+        Punch.objects.create(user=self.a, branch=self.b, kind="IN", at=at_hour(d, 9))
+        Punch.objects.create(user=self.a, branch=self.b, kind="OUT", at=at_hour(d, 17))
+        r = self.c.get(f"/clock/export/?y={self.by}&m={self.bm}")
+        ws = load_workbook(BytesIO(r.content))["Summary"]
+        self.assertEqual(ws.cell(row=3, column=2).value, "Phone")
+        row = next(x for x in ws.iter_rows(min_row=4) if x[0].value == "Ram Bahadur")
+        self.assertEqual(row[1].value, "9800000001")
+
+    def test_a_second_worker_cannot_take_the_same_number(self):
+        self.c.post(f"/clock/worker/{self.b2.id}/edit/",
+                    {"full_name": "Ram Bahadur", "phone": "9800000001"})
+        self.b2.profile.refresh_from_db()
+        self.assertEqual(self.b2.profile.phone, "")        # refused
+
+    def test_the_refusal_names_who_already_has_it(self):
+        r = self.c.post(f"/clock/worker/{self.b2.id}/edit/",
+                        {"full_name": "Ram Bahadur", "phone": "9800000001"}, follow=True)
+        self.assertContains(r, "already Ram Bahadur&#x27;s number")
+
+    def test_a_worker_can_keep_their_own_number_when_editing(self):
+        """The check must exclude the person being edited, or nobody could ever
+        save any other field without clearing their phone first."""
+        self.c.post(f"/clock/worker/{self.a.id}/edit/",
+                    {"full_name": "Ram B. Updated", "phone": "9800000001"})
+        self.a.profile.refresh_from_db()
+        self.assertEqual(self.a.profile.full_name, "Ram B. Updated")
+        self.assertEqual(self.a.profile.phone, "9800000001")
+
+    def test_blank_phones_never_collide(self):
+        """Most staff have no number on file; blank must stay allowed for all."""
+        c = User.objects.create_user("c", password="x")
+        WorkerProfile.objects.create(user=c, branch=self.b, full_name="Third")
+        self.c.post(f"/clock/worker/{c.id}/edit/", {"full_name": "Third", "phone": ""})
+        c.profile.refresh_from_db()
+        self.assertEqual(c.profile.phone, "")
+
+    def test_creating_staff_with_a_taken_number_is_refused(self):
+        r = self.c.post("/clock/staff/new/",
+                        {"username": "newone", "password": "pass1234",
+                         "branch": self.b.id, "phone": "9800000001"})
+        self.assertEqual(r.status_code, 200)               # re-rendered with the error
+        self.assertContains(r, "already Ram Bahadur&#x27;s number")
+        self.assertFalse(User.objects.filter(username="newone").exists())
+
+    def test_creating_staff_with_a_free_number_works(self):
+        r = self.c.post("/clock/staff/new/",
+                        {"username": "newone", "password": "pass1234",
+                         "branch": self.b.id, "phone": "9800000002"})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(User.objects.get(username="newone").profile.phone, "9800000002")

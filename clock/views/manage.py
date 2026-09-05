@@ -31,6 +31,24 @@ def _field(request, name, model, field, default=""):
     return value[:model._meta.get_field(field).max_length]
 
 
+def phone_taken_by(phone, exclude_user_id=None):
+    """The other employee already using this phone number, or None.
+
+    Phone is the identifier payroll reads, so two people sharing one makes it
+    useless for exactly the case it exists to solve: telling apart two staff
+    with the same name. Checked here rather than as a unique column on the
+    model — a database constraint would treat every blank as a duplicate of
+    every other blank, and most staff have no number on file yet.
+    """
+    phone = (phone or "").strip()
+    if not phone:
+        return None                       # blank is always allowed
+    qs = WorkerProfile.objects.filter(phone=phone).select_related("user")
+    if exclude_user_id is not None:
+        qs = qs.exclude(user_id=exclude_user_id)
+    return qs.first()
+
+
 def _branch_from_post(value):
     """A branch id from a form field, or None.
 
@@ -227,10 +245,16 @@ def worker_edit(request, uid):
     prof = getattr(worker, "profile", None)
     if prof is None:
         prof = WorkerProfile.objects.create(user=worker)
+    phone = _field(request, "phone", WorkerProfile, "phone")
+    clash = phone_taken_by(phone, exclude_user_id=worker.id)
+    if clash:
+        return _wback(uid, err=f"{phone} is already {clash.name}'s number. "
+                               "Phone numbers identify staff on payroll, so two "
+                               "people can't share one.")
     prof.full_name = _field(request, "full_name", WorkerProfile, "full_name")
     prof.emp_code = _field(request, "emp_code", WorkerProfile, "emp_code")
     prof.designation = _field(request, "designation", WorkerProfile, "designation")
-    prof.phone = _field(request, "phone", WorkerProfile, "phone")
+    prof.phone = phone
     prof.join_date = post_bs_date(request, "join")   # None if left blank
     prof.save()
     return _wback(uid, ok="Employee details saved.")
@@ -357,6 +381,12 @@ def create_staff(request):
             ctx["err"] = "Password must be at least 6 characters."
         elif User.objects.filter(username__iexact=username).exists():
             ctx["err"] = f"'{username}' is already taken."
+        else:
+            clash = phone_taken_by(request.POST.get("phone"))
+            if clash:
+                ctx["err"] = (f"{request.POST.get('phone').strip()} is already "
+                              f"{clash.name}'s number. Phone numbers identify staff "
+                              "on payroll, so two people can't share one.")
         if "err" in ctx:
             return render(request, "clock/reports/create_staff.html", ctx)
 

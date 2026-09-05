@@ -105,11 +105,13 @@ def export_xlsx(request):
     ws.append([f"Attendance — {nepdate.month_name(m)} {y}", "", f"scope: {scope}"])
     ws["A1"].font = bold
     ws.append([])
-    # No "Emp code" column. Nobody fills it in, so it was a blank first column on
-    # every payroll sheet. The field is still on WorkerProfile and still frozen
-    # onto each punch as worker_code, so adding the column back is one line if
-    # payroll ever keys on a code.
-    head = ["Worker", "Branch", "Present days", "Hours", "Hours (number)",
+    # Phone, not "Emp code", is the identifier here. Nobody ever filled emp_code
+    # in, so it was a blank column on every payroll sheet, whereas a phone number
+    # is already known, unique per person, and one they can recite. It is what
+    # tells two staff with the same name apart on a payslip.
+    # Blank for a deleted account: the phone lives on the profile, and unlike the
+    # name it is not frozen onto the punch, so it goes when the account does.
+    head = ["Worker", "Phone", "Branch", "Present days", "Hours", "Hours (number)",
             "Overtime", "OT (number)", "Undertime", "Under (number)", "Issues"]
     ws.append(head)
     for c in range(1, len(head) + 1):
@@ -125,11 +127,14 @@ def export_xlsx(request):
 
     for key in sorted(by_user, key=sort_key):
         punches = by_user[key]
+        user = punches[0].user                     # None once the account is gone
+        prof = getattr(user, "profile", None) if user else None
         name = punches[0].display_name
+        phone = (prof.phone if prof else "") or ""
         days = group_by_day(punches)
         t = month_totals(days, cfg)
         ws.append([
-            name, ", ".join(sorted(t["branches"])) or "-", t["days"],
+            name, phone, ", ".join(sorted(t["branches"])) or "-", t["days"],
             fmt_min(t["total"]), _hours_num(t["total"]),
             fmt_min(t["ot"]), _hours_num(t["ot"]),
             fmt_min(t["under"]), _hours_num(t["under"]),
