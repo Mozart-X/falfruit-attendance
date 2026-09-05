@@ -5,7 +5,6 @@ Plus two flat tables: daily (all workers x days) and monthly (all
 workers rolled up). No pay math here — that's clock/hours.py.
 """
 from collections import defaultdict
-from datetime import timedelta
 
 from django.contrib.auth.models import User
 from django.shortcuts import render, get_object_or_404
@@ -16,8 +15,6 @@ from ..hours import (day_summary, day_blocks, day_moved, duty_minutes, fmt_min,
                      fmt_diff, group_by_day, month_totals)
 from ..models import Punch, Branch, WorkerProfile, AttendanceRequest, SiteSettings
 from ._common import staff_required, month_params, month_nav
-
-SUMMARY_DAYS = 62   # how far back the daily table goes
 
 
 @staff_required
@@ -80,16 +77,25 @@ def employees(request):
 
 @staff_required
 def summary(request):
-    """Daily table: one row per worker per day, newest first."""
+    """Daily table: one row per worker per day, newest first — ONE BS month.
+
+    It used to show a rolling 62 days, which always ran off the end of the
+    month: the Bhadra table trailed into Shrawan with no divider, so reading a
+    single month meant scrolling past a few hundred rows of the previous one.
+    Scoped to a BS month with the same ‹ prev / next › bar as the Monthly page,
+    so the two reports now agree on what a month is.
+    """
     cfg = SiteSettings.load()
-    since = timezone.localdate() - timedelta(days=SUMMARY_DAYS)
+    y, m = month_params(request)
+    start, end = nepdate.month_range_ad(y, m)
     groups = defaultdict(list)
     # Key on user_id, not on the displayed name: two workers who share a name
     # (common here — "Ram Bahadur" twice) used to merge into ONE row, so one of
     # them vanished from the day and the other showed a doubled shift. A deleted
     # account has user_id=None, so those fall back to the frozen name to stay
     # apart from each other, and dereferencing p.user is avoided either way.
-    for p in Punch.objects.filter(at__date__gte=since).select_related("user__profile", "branch"):
+    for p in Punch.objects.filter(at__date__gte=start, at__date__lt=end).select_related(
+            "user__profile", "branch"):
         key = (timezone.localtime(p.at).date(),
                p.user_id or 0, p.worker_name if p.user_id is None else "")
         groups[key].append(p)
@@ -116,8 +122,10 @@ def summary(request):
             "open": s["open"],
             "missed_out": s["missed_out"],
         })
-    return render(request, "clock/reports/summary.html", {"rows": rows,
-        "duty": duty_minutes(cfg) // 60})
+    ctx = {"rows": rows, "duty": duty_minutes(cfg) // 60,
+           "month_days": (end - start).days}
+    ctx.update(month_nav(y, m))
+    return render(request, "clock/reports/summary.html", ctx)
 
 
 @staff_required

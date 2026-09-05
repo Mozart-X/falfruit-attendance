@@ -4,8 +4,13 @@
 {% block content %}
  <h1>Daily Report</h1>
 
+ <div class="toolbar">
+   {% include "clock/_month_nav.html" %}
+   <a class="btn teal sm" href="{% url 'export' %}?y={{ year }}&m={{ month }}">⬇ Export this month (Excel)</a>
+ </div>
+
  <div class="panel">
-   <div class="hd"><span class="t">Attendance by day · duty {{ duty }}h, breaks not counted</span></div>
+   <div class="hd"><span class="t">{{ month_name }} {{ year }} · {{ month_days }} days · duty {{ duty }}h, breaks not counted</span></div>
    <div class="bd scroll">
      <table>
        <thead><tr><th>Date</th><th>Branch</th><th>Worker</th><th>Hours</th><th>Over / Short</th><th></th></tr></thead>
@@ -20,7 +25,7 @@
              <td>{% if r.flagged %}<span class="flag">⚠</span>{% endif %}
                  {% if r.moved %}<span class="moved" title="Opened and closed the shift at different branches">moved</span>{% endif %}
                  {% if r.missed_out %}<span class="miss">no OUT</span>{% elif r.open %}<span class="open">on duty</span>{% endif %}</td></tr>
-       {% empty %}<tr><td colspan="6" class="mut">No punches yet.</td></tr>{% endfor %}
+       {% empty %}<tr><td colspan="6" class="mut">No punches in {{ month_name }} {{ year }}.</td></tr>{% endfor %}
        </tbody>
      </table>
    </div>

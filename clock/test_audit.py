@@ -374,3 +374,53 @@ class LoginPageBranding(TestCase):
         s.support_note = "Call head office on 01-4000000"
         s.save()
         self.assertContains(Client().get("/login/"), "Call head office on 01-4000000")
+
+
+class DailyReportIsMonthScoped(TestCase):
+    """Daily showed a rolling 62 days, so a Bhadra table trailed into Shrawan
+    with no divider. It is now one BS month, with the same nav as Monthly."""
+
+    def setUp(self):
+        self.b = Branch.objects.create(name="A", lat=27.7, lon=85.3, radius_m=80)
+        self.u = User.objects.create_user("w", password="x")
+        WorkerProfile.objects.create(user=self.u, branch=self.b, full_name="Worker One")
+        self.staff = User.objects.create_user("boss", password="x", is_staff=True)
+        self.c = Client()
+        self.c.force_login(self.staff)
+
+    def _day(self, d):
+        Punch.objects.create(user=self.u, branch=self.b, kind="IN", at=at_hour(d, 9))
+        Punch.objects.create(user=self.u, branch=self.b, kind="OUT", at=at_hour(d, 17))
+
+    def test_previous_month_is_not_mixed_in(self):
+        from .nepdate import month_range_ad
+        y, m = today_bs()
+        start, _end = month_range_ad(y, m)
+        self._day(timezone.localdate())          # this month
+        self._day(start - timedelta(days=1))     # last day of the previous month
+
+        rows = self.c.get("/clock/summary/").context["rows"]
+        self.assertEqual(len(rows), 1)           # only this month's day
+
+    def test_the_previous_month_is_reachable_via_the_nav(self):
+        from .nepdate import month_range_ad
+        y, m = today_bs()
+        start, _end = month_range_ad(y, m)
+        prev_day = start - timedelta(days=1)
+        self._day(prev_day)
+
+        r = self.c.get("/clock/summary/")
+        self.assertEqual(len(r.context["rows"]), 0)
+        # follow the nav's own prev link
+        prev = self.c.get(f"/clock/summary/?y={r.context['prev_y']}&m={r.context['prev_m']}")
+        self.assertEqual(len(prev.context["rows"]), 1)
+
+    def test_the_month_nav_is_rendered(self):
+        r = self.c.get("/clock/summary/")
+        self.assertContains(r, "prev")
+        self.assertContains(r, "next")
+        self.assertContains(r, r.context["month_name"])
+
+    def test_junk_month_params_fall_back_to_this_month(self):
+        for qs in ("?y=abc&m=99", "?y=1&m=0", "?m=13", ""):
+            self.assertEqual(self.c.get(f"/clock/summary/{qs}").status_code, 200, qs)
