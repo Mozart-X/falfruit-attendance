@@ -1,4 +1,35 @@
-# Branch Attendance — geofenced check-in/out (Django trial)
+## Proprietary Software License
+
+**Copyright © 2026 Mozart-X. All Rights Reserved.**
+
+This software is publicly available for viewing and educational inspection purposes only.
+
+### Permitted
+
+- Viewing and reading the source code.
+- Exploring the software architecture for evaluation.
+- Referencing this repository as a portfolio project.
+
+### Prohibited Without Prior Written Permission
+
+- Copying or reproducing the source code.
+- Modifying or creating derivative works.
+- Redistributing or republishing the software.
+- Deploying, hosting, or using the software in production.
+- Commercial or private use.
+- Incorporating any portion of this software into another project.
+
+---
+
+No license or other rights are granted by making this repository publicly accessible.
+
+Any unauthorized use, reproduction, modification, or distribution is prohibited.
+
+For commercial licensing, deployment permissions, or other usage requests, contact the repository owner through GitHub.
+
+**All rights reserved.**
+
+# Multi Brance Attendance
 
 Seamless: worker signs in once (browser saves the password), stays logged in ~90 days,
 grants location once, then it's one tap to punch. The geofence is checked **on the server**,
@@ -19,13 +50,13 @@ it also enables "install on home screen"). run-https.bat needs cloudflared once:
 
 ### Logins
 - admin / admin123   (head office: sees /clock/summary/, can calibrate a branch on-site, Django admin)
-- ram / ram12345     (worker @ Duwakot, 27.685004 85.405372, radius 80 m)
+- ram / ram12345     (worker @ Bhaktapur, radius 80 m)
 - sita / sita12345   (worker @ Lalitpur)
 
 ## First thing to do
 Seed branches use placeholder Kathmandu coords. To set a real branch centre: log in as `admin`
 AT the branch on your phone and tap "Set this branch to my current spot", OR edit lat/lon/radius
-in /admin/. Radius default 80 m — widen if your GPS-accuracy test showed big indoor drift.
+in /admin/. Radius default 80 m widen if your GPS-accuracy test showed big indoor drift.
 
 ## Pages
 - /login/               sign in (password-save friendly)
@@ -46,7 +77,7 @@ in /admin/. Radius default 80 m — widen if your GPS-accuracy test showed big i
     clock/urls.py                  URL map
     clock/templates/clock/         base.html holds the whole look; reports/ = head-office pages
     clock/management/commands/seed.py   demo data (safe to re-run; never resets passwords)
-    clock/tests.py                 test suite — run:  python manage.py test clock
+    clock/tests.py                 test suite run:  python manage.py test clock
 
 Rule of thumb: pay rules change in hours.py + settings.py; looks change in
 base.html; new report pages go in views/reports.py + templates/clock/reports/.
@@ -71,7 +102,7 @@ Assign each worker a WorkerProfile (user + branch). That's it.
    your https:// domain, every punch/login POST will be rejected with a CSRF error.
 4. Back up db.sqlite3 regularly (it is the whole attendance record).
 
-Server-side guarantees: HARD geofence — a punch without a verified position inside the
+Server-side guarantees: HARD geofence a punch without a verified position inside the
 branch radius is rejected outright (never recorded); punches alternate In→Out (double-taps
 rejected); forgotten checkouts surface as "no OUT" in the reports. Device problems or a
 missed day are fixed by head office on the worker's sheet ("Add / fix attendance").
@@ -79,7 +110,7 @@ missed day are fixed by head office on the worker's sheet ("Add / fix attendance
 ## Honest limits (browser geofencing)
 - Not background: the worker opens the page and taps. No native app = no auto-punch.
 - The geofence is HARD: outside the radius (or without location) the punch is refused.
-  Indoor GPS drift can therefore block a real worker — test accuracy on-site and widen
+  Indoor GPS drift can therefore block a real worker test accuracy on-site and widen
   the branch radius if that happens; head office can always add the day manually.
 - Spoofable with fake-GPS apps: GPS proves the phone claims to be there, not that it is.
   Pair with a branch device or spot-checks if cheating matters.
